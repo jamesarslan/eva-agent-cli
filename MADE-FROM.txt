@@ -2,7 +2,7 @@ This repository is made by a command from the Eva workspace, which is its only s
 https://github.com/jamesarslan/eva-agent-workspace
 
 Version: 0.28.0
-Commit:  7db4e1ae667b3ca1f006322b38aea7492f7f5c3a
+Commit:  9428bfdbd7822d4873d6918d8bb2d8930e10f736
 Command: cargo run -p xtask -- agent-repo
 
 A change made only here is lost when the command runs again.
