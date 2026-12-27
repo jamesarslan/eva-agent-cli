@@ -1,0 +1,48 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/eva-acp",
+    "crates/eva-agent",
+    "crates/eva-approvals",
+    "crates/eva-cli",
+    "crates/eva-context",
+    "crates/eva-doctor",
+    "crates/eva-endpoints",
+    "crates/eva-files",
+    "crates/eva-harness",
+    "crates/eva-helpers",
+    "crates/eva-judge",
+    "crates/eva-kits",
+    "crates/eva-mcp",
+    "crates/eva-model-api",
+    "crates/eva-model-codex",
+    "crates/eva-model-vertex",
+    "crates/eva-plugins",
+    "crates/eva-programs",
+    "crates/eva-router",
+    "crates/eva-sessions",
+    "crates/eva-signin-openai",
+    "crates/eva-trust",
+    "crates/eva-tui",
+    "crates/eva-turns",
+    "crates/eva-video",
+    "crates/eva-webtools",
+    "crates/eva-worklevel",
+]
+
+[workspace.package]
+license = "MIT"
+repository = "https://github.com/jamesarslan/eva-agent-cli"
+homepage = "https://github.com/jamesarslan/eva-agent-cli"
+authors = ["James Arslan and Eva contributors"]
+readme = "README.md"
+
+[workspace.lints.cargo]
+unused_workspace_package_fields = "allow"
+
+# One profile for every crate (member manifests do not carry their own).
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

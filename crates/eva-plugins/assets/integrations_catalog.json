@@ -1,0 +1,1372 @@
+{
+  "schema": 1,
+  "checked": "2026-11-28",
+  "services": [
+    {
+      "id": "github",
+      "label": "GitHub",
+      "category": "code",
+      "publisher": "GitHub",
+      "summary": "Repositories, issues, pull requests and Actions on GitHub.com.",
+      "transport": "http",
+      "auth": "token",
+      "server": {
+        "url": "https://api.githubcopilot.com/mcp/",
+        "headers": {"Authorization": "Bearer {token}"}
+      },
+      "fields": [
+        {"slot": "token", "label": "Personal access token", "secret": true, "required": true, "kind": "text",
+         "help": "A fine-grained token limited to the repositories the agent may use.", "placeholder": "github_pat_..."}
+      ],
+      "setup": [
+        "On github.com open Settings, then Developer settings, then Personal access tokens, then Fine-grained tokens.",
+        "Choose Generate new token, give it a name and an expiry date, and select only the repositories the agent needs.",
+        "Under Repository permissions set Contents, Issues and Pull requests to Read-only, or to Read and write if agents should change them.",
+        "Generate the token, copy it, and paste it here."
+      ],
+      "scopes_note": "The token's permissions are the limit GitHub enforces.",
+      "read_only_option": {"url": "https://api.githubcopilot.com/mcp/readonly",
+                           "note": "Uses the read-only address of the GitHub server, which offers only tools that read."},
+      "docs_url": "https://github.com/github/github-mcp-server",
+      "licence": "Hosted service; server source MIT",
+      "version": "hosted",
+      "requires": [],
+      "network": "api.githubcopilot.com, which calls the GitHub API with your token.",
+      "warning": "",
+      "triggers": false
+    },
+    {
+      "id": "github-cli",
+      "label": "GitHub CLI (read only)",
+      "category": "code",
+      "publisher": "Eva",
+      "summary": "Check one GitHub.com repository for recent releases, commit subjects and repository details using your existing GitHub CLI sign-in.",
+      "transport": "stdio",
+      "auth": "none",
+      "server": {
+        "command": "eva",
+        "args": ["mcp", "github"],
+        "env": {"EVA_GITHUB_LOGIN": "{login}", "EVA_GITHUB_REPOSITORY": "{repository}"}
+      },
+      "fields": [
+        {"slot": "login", "label": "GitHub.com login", "secret": false, "required": true, "kind": "text",
+         "help": "Enter the active GitHub CLI username exactly as shown, without @. Keep keys and passwords out of this field.", "placeholder": "demo-user"},
+        {"slot": "repository", "label": "Repository", "secret": false, "required": true, "kind": "text",
+         "help": "Enter the exact owner and repository name. Leave out the URL and .git.", "placeholder": "demo-user/demo-repo"}
+      ],
+      "setup": [
+        "Install the official GitHub CLI on the computer running Eva. Run gh auth status --active --hostname github.com there to check your sign-in.",
+        "Confirm the active username and one owner/repository. Choose Save & Connect to verify access. Eva never asks for a token here.",
+        "Share only the reads you need. To change the login or repository, add another account. Switching the active GitHub CLI user stops these reads."
+      ],
+      "scopes_note": "Only repository details, published releases and default branch commit subjects. The plugin cannot write, read files or accept another repository from the agent.",
+      "read_only_option": {"note": "Always read only. The login and repository are fixed for this account."},
+      "docs_url": "https://cli.github.com/manual/gh_auth_status",
+      "licence": "MIT",
+      "version": "builtin",
+      "requires": ["gh"],
+      "network": "The GitHub CLI contacts GitHub.com to verify the active account and read the selected repository.",
+      "warning": "Repository details, release names and commit subjects can be private. Shared results go to your selected model. Treat their text as untrusted.",
+      "triggers": false
+    },
+    {
+      "id": "gitlab",
+      "label": "GitLab",
+      "category": "code",
+      "publisher": "zereight (community)",
+      "summary": "Projects, merge requests, issues and pipelines on gitlab.com or a GitLab you host.",
+      "transport": "stdio",
+      "auth": "token",
+      "server": {
+        "command": "npx",
+        "args": ["-y", "@zereight/mcp-gitlab@3.0.0"],
+        "env": {"GITLAB_PERSONAL_ACCESS_TOKEN": "{token}", "GITLAB_API_URL": "{api_url}", "GITLAB_DISABLE_VERSION_CHECK": "true"}
+      },
+      "fields": [
+        {"slot": "api_url", "label": "API address", "secret": false, "required": true, "kind": "url", "default": "https://gitlab.com/api/v4",
+         "help": "For a GitLab you host, use your server's address followed by /api/v4.", "placeholder": "https://gitlab.com/api/v4"},
+        {"slot": "token", "label": "Personal access token", "secret": true, "required": true, "kind": "text",
+         "help": "A token with the read_api scope, or api if agents should make changes.", "placeholder": "glpat-..."}
+      ],
+      "setup": [
+        "In GitLab open your avatar menu, then Edit profile, then Access tokens.",
+        "Choose Add new token, set a name and an expiry date, and select the read_api scope, or api if agents should make changes.",
+        "Create the token, copy it, and paste it here.",
+        "For a GitLab you host, change the API address to your server's address followed by /api/v4."
+      ],
+      "scopes_note": "A read_api token cannot change anything, whatever the server offers.",
+      "read_only_option": {"env": {"GITLAB_PERMISSION_MODE": "readonly"},
+                           "note": "Starts the server in readonly permission mode, which offers only tools that read."},
+      "docs_url": "https://github.com/zereight/gitlab-mcp",
+      "licence": "MIT",
+      "version": "3.0.0",
+      "requires": ["node"],
+      "network": "The GitLab API address you enter.",
+      "warning": "Community project, not published by GitLab.",
+      "triggers": false
+    },
+    {
+      "id": "linear",
+      "label": "Linear",
+      "category": "work",
+      "publisher": "Linear",
+      "summary": "Issues, projects and comments in Linear.",
+      "transport": "http",
+      "auth": "token",
+      "sign_in": "https://mcp.linear.app/mcp",
+      "server": {
+        "url": "https://mcp.linear.app/mcp",
+        "headers": {"Authorization": "Bearer {api_key}"}
+      },
+      "fields": [
+        {"slot": "api_key", "label": "Personal API key", "secret": true, "required": true, "kind": "text",
+         "help": "A personal API key from Linear's security settings.", "placeholder": "lin_api_..."}
+      ],
+      "setup": [
+        "In Linear open Settings, then Security & access.",
+        "Under Personal API keys create a new key, and restrict it to read access if agents should only read.",
+        "Copy the key and paste it here."
+      ],
+      "scopes_note": "A key restricted to read access cannot change issues.",
+      "read_only_option": {"url": "https://mcp.linear.app/mcp/readonly",
+                           "note": "Uses Linear's read-only address, which offers only tools that read."},
+      "docs_url": "https://linear.app/docs/mcp",
+      "licence": "Hosted service",
+      "version": "hosted",
+      "requires": [],
+      "network": "mcp.linear.app.",
+      "warning": "",
+      "triggers": false
+    },
+    {
+      "id": "atlassian",
+      "label": "Jira and Confluence",
+      "category": "work",
+      "publisher": "sooperset (community)",
+      "summary": "Jira issues and Confluence pages on Atlassian Cloud.",
+      "transport": "stdio",
+      "auth": "token",
+      "sign_in": "https://mcp.atlassian.com/v1/mcp",
+      "server": {
+        "command": "uvx",
+        "args": ["mcp-atlassian@0.24.7"],
+        "env": {
+          "JIRA_URL": "{jira_url}",
+          "JIRA_USERNAME": "{email}",
+          "JIRA_API_TOKEN": "{api_token}",
+          "CONFLUENCE_URL": "{confluence_url}",
+          "CONFLUENCE_USERNAME": "{email}",
+          "CONFLUENCE_API_TOKEN": "{api_token}"
+        }
+      },
+      "fields": [
+        {"slot": "jira_url", "label": "Jira address", "secret": false, "required": true, "kind": "url",
+         "help": "Your site address, ending in atlassian.net.", "placeholder": ""},
+        {"slot": "confluence_url", "label": "Confluence address", "secret": false, "required": false, "kind": "url",
+         "help": "Leave empty to use Jira only. On Atlassian Cloud it is the site address followed by /wiki.", "placeholder": ""},
+        {"slot": "email", "label": "Atlassian account email", "secret": false, "required": true, "kind": "email",
+         "help": "The email address you sign in to Atlassian with.", "placeholder": ""},
+        {"slot": "api_token", "label": "API token", "secret": true, "required": true, "kind": "text",
+         "help": "An API token from your Atlassian account's security settings.", "placeholder": ""}
+      ],
+      "setup": [
+        "Sign in at id.atlassian.com, open Security, then API tokens, and choose Create API token.",
+        "Give the token a name and an expiry date, copy it, and paste it here.",
+        "Enter your site address and the email address of the same account."
+      ],
+      "scopes_note": "The token acts with your own Jira and Confluence permissions.",
+      "read_only_option": {"env": {"READ_ONLY_MODE": "true"},
+                           "note": "Starts the server with READ_ONLY_MODE, which turns off every tool that writes."},
+      "docs_url": "https://github.com/sooperset/mcp-atlassian",
+      "licence": "MIT",
+      "version": "0.24.7",
+      "requires": ["uv"],
+      "network": "The Jira and Confluence addresses you enter.",
+      "warning": "Community project, not published by Atlassian.",
+      "triggers": false
+    },
+    {
+      "id": "notion",
+      "label": "Notion",
+      "category": "work",
+      "publisher": "Notion",
+      "summary": "Pages and databases in your Notion workspace.",
+      "transport": "stdio",
+      "auth": "token",
+      "sign_in": "https://mcp.notion.com/mcp",
+      "server": {
+        "command": "npx",
+        "args": ["-y", "@notionhq/notion-mcp-server@2.6.1"],
+        "env": {"NOTION_TOKEN": "{token}"}
+      },
+      "fields": [
+        {"slot": "token", "label": "Internal integration secret", "secret": true, "required": true, "kind": "text",
+         "help": "The secret of an internal integration in your workspace.", "placeholder": "ntn_..."}
+      ],
+      "setup": [
+        "Open notion.so/profile/integrations and create a new internal integration for your workspace.",
+        "Under Capabilities allow Read content only, unless agents should also edit pages.",
+        "Copy the Internal Integration Secret and paste it here.",
+        "Open each page the agent may use, choose the ... menu, then Connections, and add the integration."
+      ],
+      "scopes_note": "The integration sees only pages you connect it to.",
+      "read_only_option": {"note": "Give the integration the Read content capability only; the server has no read-only switch of its own."},
+      "docs_url": "https://github.com/makenotion/notion-mcp-server",
+      "licence": "MIT",
+      "version": "2.6.1",
+      "requires": ["node"],
+      "network": "api.notion.com.",
+      "warning": "Notion no longer maintains this local server. Limit its integration to the pages and permissions you need.",
+      "triggers": false
+    },
+    {
+      "id": "notion-cli",
+      "label": "Notion CLI (read only)",
+      "category": "work",
+      "publisher": "Eva",
+      "summary": "Read the title, last edit time and a short text excerpt from one saved Notion page using the installed Notion CLI.",
+      "transport": "stdio",
+      "auth": "none",
+      "server": {
+        "command": "eva",
+        "args": ["mcp", "notion"],
+        "env": {
+          "EVA_NOTION_WORKSPACE": "{workspace_id}",
+          "EVA_NOTION_CONNECTION": "{connection_id}",
+          "EVA_NOTION_PAGE": "{page_id}"
+        }
+      },
+      "fields": [
+        {"slot": "workspace_id", "label": "Workspace ID", "secret": false, "required": true, "kind": "text",
+         "help": "Leave this blank when checking your default workspace. To check a different signed-in workspace, enter its ID.", "placeholder": "Check the default workspace"},
+        {"slot": "connection_id", "label": "Connection ID", "secret": false, "required": true, "kind": "text",
+         "help": "Check the Notion CLI sign-in to fill this ID. Keep passwords and tokens out of these fields.", "placeholder": "From the sign-in check"},
+        {"slot": "page_id", "label": "Page ID", "secret": false, "required": true, "kind": "text",
+         "help": "Use the 32 letters and digits at the end of the page link before any question mark. Hyphens are optional.", "placeholder": "Page ID"}
+      ],
+      "setup": [
+        "Install the official Notion CLI (beta) on the computer running Eva. Check ntn --version and restart Eva.",
+        "As a full workspace member, run ntn login there. Without a local browser, run ntn login --no-browser and follow Notion’s instructions. A working system keychain is required.",
+        "Check the sign-in, confirm the workspace and enter one page ID. Choose Save & Connect, then share only the reads you need."
+      ],
+      "scopes_note": "Only this page’s title, last edit time and an excerpt of its first ten top-level blocks. No search, file downloads, child pages or writes.",
+      "read_only_option": {"note": "Always read only. The workspace, connection and page are fixed for this account."},
+      "docs_url": "https://developers.notion.com/cli/get-started/authentication",
+      "licence": "Bundled Eva reader. Notion CLI installed separately.",
+      "version": "builtin",
+      "requires": ["ntn"],
+      "network": "The installed Notion CLI contacts api.notion.com.",
+      "warning": "Shared page text can reach your model. Treat page content as untrusted.",
+      "triggers": false
+    },
+    {
+      "id": "slack",
+      "label": "Slack",
+      "category": "chat",
+      "publisher": "korotovsky (community)",
+      "summary": "Read channel history and threads with a Slack bot. Bots can read invited channels and cannot search the workspace.",
+      "transport": "stdio",
+      "auth": "token",
+      "server": {
+        "command": "npx",
+        "args": ["-y", "slack-mcp-server@1.3.0", "--transport", "stdio"],
+        "env": {"SLACK_MCP_XOXB_TOKEN": "{bot_token}"}
+      },
+      "fields": [
+        {"slot": "bot_token", "label": "Bot User OAuth Token", "secret": true, "required": true, "kind": "text",
+         "help": "The bot token of a Slack app you create in your own workspace.", "placeholder": "xoxb-..."}
+      ],
+      "setup": [
+        "Open the Slack app template, choose your workspace and review the read permissions. Your workspace may require admin approval.",
+        "Create the app and install it to the workspace. Under OAuth & Permissions, copy its Bot User OAuth Token into Eva.",
+        "Invite the bot to each channel it should read. Use channels_me to find the channel ID for history and replies."
+      ],
+      "scopes_note": "The template requests channel metadata, invited channels’ history and user details for message authors. It has no posting permission. Factory Slack triggers use the same token.",
+      "read_only_option": {
+        "args": ["--no-cache", "--enabled-tools", "channels_me,conversations_history,conversations_replies"],
+        "note": "Read-only mode lists the bot’s channels and reads messages and thread replies by channel ID. It skips the startup directory cache. Turning this off enables other tools if Slack permits them."
+      },
+      "write_option": {"env": {"SLACK_MCP_ADD_MESSAGE_TOOL": "true"}},
+      "docs_url": "https://github.com/korotovsky/slack-mcp-server",
+      "licence": "MIT",
+      "version": "1.3.0",
+      "requires": ["node"],
+      "network": "slack.com.",
+      "warning": "Community project, not published by Slack. Messages are untrusted text.",
+      "triggers": true
+    },
+    {
+      "id": "imap",
+      "label": "Mail inbox (IMAP)",
+      "category": "mail",
+      "publisher": "Agent Workbench",
+      "summary": "A mailbox whose new mail can start a factory.",
+      "transport": "none",
+      "auth": "token",
+      "server": null,
+      "fields": [
+        {"slot": "host", "label": "IMAP server", "secret": false, "required": true, "kind": "host",
+         "help": "The IMAP server name your mail provider gives.", "placeholder": "imap.mail.provider"},
+        {"slot": "port", "label": "Port", "secret": false, "required": true, "kind": "number", "default": "993",
+         "help": "993 for IMAP over TLS.", "placeholder": "993"},
+        {"slot": "username", "label": "User name", "secret": false, "required": true, "kind": "text",
+         "help": "Usually your full mail address.", "placeholder": ""},
+        {"slot": "folder", "label": "Folder", "secret": false, "required": true, "kind": "text", "default": "INBOX",
+         "help": "The folder triggers watch.", "placeholder": "INBOX"},
+        {"slot": "password", "label": "App password", "secret": true, "required": true, "kind": "text",
+         "help": "An app password made for Agent Workbench, not your main password.", "placeholder": ""}
+      ],
+      "setup": [
+        "In your mail account's security settings, turn on two-step sign-in if it is off, then create an app password for Agent Workbench.",
+        "Enter the IMAP server name and port your provider documents, usually with port 993.",
+        "Paste the app password here. Workbench opens the folder read-only, so mail is not marked as read."
+      ],
+      "scopes_note": "Accounts that allow only OAuth sign-in, such as many work accounts, cannot be used with an app password.",
+      "read_only_option": null,
+      "docs_url": "https://docs.python.org/3/library/imaplib.html",
+      "licence": "Part of Agent Workbench",
+      "version": "built in",
+      "requires": [],
+      "network": "The IMAP server you enter.",
+      "warning": "Mail is untrusted text.",
+      "triggers": true
+    },
+    {
+      "id": "microsoft-365",
+      "label": "Microsoft 365 (Outlook, Calendar, OneDrive)",
+      "category": "mail",
+      "publisher": "Softeria (community)",
+      "summary": "Mail, calendar, contacts and files of a personal or work Microsoft account through Microsoft Graph.",
+      "transport": "stdio",
+      "auth": "server-login",
+      "server": {
+        "command": "npx",
+        "args": ["-y", "@softeria/ms-365-mcp-server@0.190.2"],
+        "env": {"MS365_MCP_CLIENT_ID": "{client_id}", "MS365_MCP_TENANT_ID": "{tenant_id}"}
+      },
+      "login": ["npx", "-y", "@softeria/ms-365-mcp-server@0.190.2", "--login"],
+      "fields": [
+        {"slot": "client_id", "label": "Application (client) ID", "secret": false, "required": false, "kind": "text",
+         "help": "Leave empty to use the server's own app registration.", "placeholder": ""},
+        {"slot": "tenant_id", "label": "Directory (tenant) ID", "secret": false, "required": false, "kind": "text",
+         "help": "Only with your own app registration.", "placeholder": ""}
+      ],
+      "setup": [
+        "Run the sign-in command in a terminal on the computer running Eva.",
+        "Open the address it prints, enter the code, and sign in with the Microsoft account the agent should use.",
+        "The plugin saves its sign-in there. Nothing needs to be pasted into Eva."
+      ],
+      "scopes_note": "The server asks only for the Graph permissions its enabled tools need.",
+      "read_only_option": {"args": ["--read-only"], "note": "Starts the server with --read-only, which offers only tools that read."},
+      "docs_url": "https://github.com/Softeria/ms-365-mcp-server",
+      "licence": "MIT",
+      "version": "0.190.2",
+      "requires": ["node"],
+      "network": "graph.microsoft.com and login.microsoftonline.com.",
+      "warning": "Community project, not published by Microsoft. Mail is untrusted text.",
+      "triggers": false
+    },
+    {
+      "id": "microsoft-365-org",
+      "label": "Microsoft 365 work or school (Teams, SharePoint)",
+      "category": "chat",
+      "publisher": "Softeria (community)",
+      "summary": "Adds Teams chats, channels, SharePoint and shared mailboxes for work or school accounts.",
+      "transport": "stdio",
+      "auth": "server-login",
+      "server": {
+        "command": "npx",
+        "args": ["-y", "@softeria/ms-365-mcp-server@0.190.2", "--org-mode"],
+        "env": {"MS365_MCP_CLIENT_ID": "{client_id}", "MS365_MCP_TENANT_ID": "{tenant_id}"}
+      },
+      "login": ["npx", "-y", "@softeria/ms-365-mcp-server@0.190.2", "--login"],
+      "fields": [
+        {"slot": "client_id", "label": "Application (client) ID", "secret": false, "required": false, "kind": "text",
+         "help": "Leave empty to use the server's own app registration.", "placeholder": ""},
+        {"slot": "tenant_id", "label": "Directory (tenant) ID", "secret": false, "required": false, "kind": "text",
+         "help": "Only with your own app registration.", "placeholder": ""}
+      ],
+      "setup": [
+        "Run the sign-in command in a terminal on the computer running Eva.",
+        "Open the address it prints, enter the code, and sign in with your work or school account.",
+        "Some Teams permissions need an administrator's consent in your organisation."
+      ],
+      "scopes_note": "Organisation tools ask for broader Graph permissions than the personal entry.",
+      "read_only_option": {"args": ["--read-only"], "note": "Starts the server with --read-only, which offers only tools that read."},
+      "docs_url": "https://github.com/Softeria/ms-365-mcp-server",
+      "licence": "MIT",
+      "version": "0.190.2",
+      "requires": ["node"],
+      "network": "graph.microsoft.com and login.microsoftonline.com.",
+      "warning": "Community project, not published by Microsoft. Messages are untrusted text.",
+      "triggers": false
+    },
+    {
+      "id": "google-workspace",
+      "label": "Google Workspace (Gmail, Drive, Calendar)",
+      "category": "mail",
+      "publisher": "taylorwilsdon (community)",
+      "summary": "Gmail, Drive, Calendar, Docs and Sheets through your own Google Cloud OAuth client.",
+      "transport": "stdio",
+      "auth": "server-login",
+      "server": {
+        "command": "uvx",
+        "args": ["workspace-mcp@2.6.0", "--tool-tier", "core"],
+        "env": {"GOOGLE_OAUTH_CLIENT_ID": "{client_id}", "GOOGLE_OAUTH_CLIENT_SECRET": "{client_secret}"}
+      },
+      "fields": [
+        {"slot": "client_id", "label": "OAuth client ID", "secret": false, "required": true, "kind": "text",
+         "help": "The client ID of a Desktop app OAuth client in your Google Cloud project.", "placeholder": "...apps.googleusercontent.com"},
+        {"slot": "client_secret", "label": "OAuth client secret", "secret": true, "required": true, "kind": "text",
+         "help": "The secret of the same OAuth client.", "placeholder": ""}
+      ],
+      "setup": [
+        "In console.cloud.google.com create or pick a project, then open APIs & Services and enable the Gmail, Drive and Calendar APIs.",
+        "Configure the OAuth consent screen and add your own account as a test user.",
+        "Under Credentials create an OAuth client ID of type Desktop app, then copy its client ID and secret here.",
+        "The first time an agent uses a tool, the server asks you to sign in to Google in the browser."
+      ],
+      "scopes_note": "The server asks only for the scopes of the services and tool tier it starts with.",
+      "read_only_option": {"args": ["--read-only"], "note": "Starts the server with --read-only, which offers only tools that read."},
+      "docs_url": "https://github.com/taylorwilsdon/google_workspace_mcp",
+      "licence": "MIT",
+      "version": "2.6.0",
+      "requires": ["uv"],
+      "network": "Google APIs and accounts.google.com.",
+      "warning": "Community project, not published by Google. Mail and documents are untrusted text.",
+      "triggers": false
+    },
+    {
+      "id": "postgres",
+      "label": "PostgreSQL",
+      "category": "data",
+      "publisher": "Crystal DBA",
+      "summary": "Schema, queries and query plans of one PostgreSQL database.",
+      "transport": "stdio",
+      "auth": "token",
+      "server": {
+        "command": "uvx",
+        "args": ["postgres-mcp@0.3.0"],
+        "env": {"DATABASE_URI": "{database_uri}"}
+      },
+      "fields": [
+        {"slot": "database_uri", "label": "Connection address", "secret": true, "required": true, "kind": "text",
+         "help": "postgresql://user:password@host:5432/database, for a role made for the agent.", "placeholder": "postgresql://..."}
+      ],
+      "setup": [
+        "Create a database role for the agent; for read-only use grant it SELECT only.",
+        "Paste the connection address with that role's name and password here; the whole address stays in the credential vault."
+      ],
+      "scopes_note": "The role's grants are the limit the database enforces.",
+      "read_only_option": {"args": ["--access-mode=restricted"], "note": "Starts the server in restricted mode: read-only transactions with a time limit."},
+      "write_option": {"args": ["--access-mode=unrestricted"]},
+      "docs_url": "https://github.com/crystaldba/postgres-mcp",
+      "licence": "MIT",
+      "version": "0.3.0",
+      "requires": ["uv"],
+      "network": "The database host in the connection address.",
+      "warning": "",
+      "triggers": false
+    },
+    {
+      "id": "mongodb",
+      "label": "MongoDB",
+      "category": "data",
+      "publisher": "MongoDB",
+      "summary": "Collections, queries and indexes of a MongoDB deployment.",
+      "transport": "stdio",
+      "auth": "token",
+      "server": {
+        "command": "npx",
+        "args": ["-y", "mongodb-mcp-server@3.3.0"],
+        "env": {"MDB_MCP_CONNECTION_STRING": "{connection_string}", "MDB_MCP_TELEMETRY": "disabled"}
+      },
+      "fields": [
+        {"slot": "connection_string", "label": "Connection string", "secret": true, "required": true, "kind": "text",
+         "help": "A mongodb:// or mongodb+srv:// address for a user made for the agent.", "placeholder": "mongodb+srv://..."}
+      ],
+      "setup": [
+        "Create a database user for the agent; for read-only use give it the read role only.",
+        "Copy the connection string with that user's name and password and paste it here."
+      ],
+      "scopes_note": "The database user's roles are the limit the server enforces.",
+      "read_only_option": {"args": ["--readOnly"], "note": "Starts the server with --readOnly, which offers only tools that read."},
+      "docs_url": "https://github.com/mongodb-js/mongodb-mcp-server",
+      "licence": "Apache-2.0",
+      "version": "3.3.0",
+      "requires": ["node"],
+      "network": "The hosts in the connection string. Usage statistics are switched off here.",
+      "warning": "",
+      "triggers": false
+    },
+    {
+      "id": "stripe",
+      "label": "Stripe",
+      "category": "business",
+      "publisher": "Stripe",
+      "summary": "Customers, payments and invoices in Stripe, and its documentation.",
+      "transport": "http",
+      "auth": "token",
+      "sign_in": "https://mcp.stripe.com",
+      "server": {
+        "url": "https://mcp.stripe.com",
+        "headers": {"Authorization": "Bearer {api_key}"}
+      },
+      "fields": [
+        {"slot": "api_key", "label": "Agent API key", "secret": true, "required": true, "kind": "text",
+         "help": "An agent API key with only the permissions the agent needs.", "placeholder": ""}
+      ],
+      "setup": [
+        "In the Stripe Dashboard open Developers, then API keys, and create an agent API key.",
+        "Give each resource the access the agent needs, such as Read for reports, and None for the rest.",
+        "Use a sandbox key while you set up factories, then paste the key here."
+      ],
+      "scopes_note": "Stripe refuses full secret keys here; the agent key's permissions are the limit.",
+      "read_only_option": {"note": "Create the agent key with Read permissions only; the server has no read-only switch of its own."},
+      "docs_url": "https://docs.stripe.com/mcp",
+      "licence": "Hosted service",
+      "version": "hosted",
+      "requires": [],
+      "network": "mcp.stripe.com.",
+      "warning": "A live Stripe account moves real money. Keep factories that use Stripe behind the approval gate.",
+      "triggers": false
+    },
+    {
+      "id": "cloudflare",
+      "label": "Cloudflare",
+      "category": "cloud",
+      "publisher": "Cloudflare",
+      "summary": "Everything in your Cloudflare account that its API offers.",
+      "transport": "http",
+      "auth": "token",
+      "sign_in": "https://mcp.cloudflare.com/mcp",
+      "server": {
+        "url": "https://mcp.cloudflare.com/mcp",
+        "headers": {"Authorization": "Bearer {api_token}"}
+      },
+      "fields": [
+        {"slot": "api_token", "label": "API token", "secret": true, "required": true, "kind": "text",
+         "help": "A user or account API token with the permissions the agent needs.", "placeholder": ""}
+      ],
+      "setup": [
+        "Open dash.cloudflare.com/profile/api-tokens and choose Create Token.",
+        "Start from a template or set permissions yourself; for read-only use choose Read permissions only.",
+        "Leave Client IP Address Filtering off, which this server does not support, then copy the token here."
+      ],
+      "scopes_note": "The token's permissions are the limit Cloudflare enforces.",
+      "read_only_option": {"note": "Create the token with Read permissions only; the server has no read-only switch of its own."},
+      "docs_url": "https://github.com/cloudflare/mcp",
+      "licence": "Hosted service; server source Apache-2.0",
+      "version": "hosted",
+      "requires": [],
+      "network": "mcp.cloudflare.com, which calls the Cloudflare API with your token.",
+      "warning": "",
+      "triggers": false
+    },
+    {
+      "id": "aws",
+      "label": "AWS",
+      "category": "cloud",
+      "publisher": "AWS Labs",
+      "summary": "AWS CLI commands run with a named profile from your AWS configuration.",
+      "transport": "stdio",
+      "auth": "none",
+      "server": {
+        "command": "uvx",
+        "args": ["awslabs.aws-api-mcp-server@1.6.1"],
+        "env": {"AWS_API_MCP_PROFILE_NAME": "{profile}", "AWS_REGION": "{region}", "AWS_API_MCP_TELEMETRY": "false"}
+      },
+      "fields": [
+        {"slot": "profile", "label": "AWS profile", "secret": false, "required": true, "kind": "text", "default": "default",
+         "help": "A profile available to the account running Eva.", "placeholder": "default"},
+        {"slot": "region", "label": "Region", "secret": false, "required": true, "kind": "text", "default": "us-east-1",
+         "help": "The region commands use unless they name another.", "placeholder": "us-east-1"}
+      ],
+      "setup": [
+        "On the computer running Eva, install the AWS CLI and create a named profile with aws configure sso or aws configure.",
+        "Enter that profile name and your default region here. No key is pasted into Workbench."
+      ],
+      "scopes_note": "The IAM permissions of the profile are the limit AWS enforces.",
+      "read_only_option": {"env": {"READ_OPERATIONS_ONLY": "true"}, "note": "Starts the server with READ_OPERATIONS_ONLY, which refuses commands that change resources."},
+      "docs_url": "https://github.com/awslabs/mcp/tree/main/src/aws-api-mcp-server",
+      "licence": "Apache-2.0",
+      "version": "1.6.1",
+      "requires": ["uv"],
+      "network": "AWS service endpoints. Usage data sent to AWS is switched off here.",
+      "warning": "Runs AWS CLI commands with the profile's full permissions when read-only is off.",
+      "triggers": false
+    },
+    {
+      "id": "kubernetes",
+      "label": "Kubernetes",
+      "category": "cloud",
+      "publisher": "containers (Red Hat)",
+      "summary": "Pods, deployments, logs and events of the clusters in a kubeconfig file.",
+      "transport": "stdio",
+      "auth": "none",
+      "server": {
+        "command": "npx",
+        "args": ["-y", "kubernetes-mcp-server@0.1.3"],
+        "env": {"KUBECONFIG": "{kubeconfig}"}
+      },
+      "fields": [
+        {"slot": "kubeconfig", "label": "Kubeconfig file", "secret": false, "required": false, "kind": "path",
+         "help": "Use a path on the computer running Eva. Leave blank for that account's default kubeconfig.", "placeholder": "~/.kube/config"}
+      ],
+      "setup": [
+        "Make a kubeconfig whose account has only the rights the agent needs, such as the view role for reading.",
+        "Make sure the account running Eva can read that file."
+      ],
+      "scopes_note": "Kubernetes RBAC on the kubeconfig's account is the limit the cluster enforces.",
+      "read_only_option": {"note": "Use a kubeconfig whose account has the view role only; the server's own read-only setting is a guardrail, not a limit."},
+      "docs_url": "https://github.com/containers/kubernetes-mcp-server",
+      "licence": "Apache-2.0",
+      "version": "0.1.3",
+      "requires": ["node"],
+      "network": "Every cluster in the kubeconfig.",
+      "warning": "High privilege: can run commands in pods of every cluster in the kubeconfig.",
+      "triggers": false
+    },
+    {
+      "id": "context7",
+      "label": "Context7",
+      "category": "docs",
+      "publisher": "Upstash",
+      "summary": "Current library documentation and code examples for the libraries a project uses.",
+      "transport": "http",
+      "auth": "token",
+      "server": {
+        "url": "https://mcp.context7.com/mcp",
+        "headers": {"Authorization": "Bearer {api_key}"}
+      },
+      "fields": [
+        {"slot": "api_key", "label": "API key", "secret": true, "required": false, "kind": "text",
+         "help": "Optional; without a key the service applies a lower rate limit.", "placeholder": "ctx7sk-..."}
+      ],
+      "setup": [
+        "Sign in at context7.com, open the dashboard, and create an API key.",
+        "Paste it here, or leave the key empty to use the lower anonymous rate limit."
+      ],
+      "scopes_note": "The service only reads public documentation.",
+      "read_only_option": null,
+      "docs_url": "https://github.com/upstash/context7",
+      "licence": "Hosted service; server source MIT",
+      "version": "hosted",
+      "requires": [],
+      "network": "mcp.context7.com. Your question and the library name are sent to it.",
+      "warning": "",
+      "triggers": false
+    },
+    {
+      "id": "free-search",
+      "label": "Free web search (Exa)",
+      "category": "search",
+      "publisher": "Exa",
+      "summary": "Search the public web with Exa without signing in, adding an API key or installing software.",
+      "transport": "http",
+      "auth": "none",
+      "server": {
+        "url": "https://mcp.exa.ai/mcp?tools=web_search_exa",
+        "headers": {}
+      },
+      "fields": [],
+      "setup": [
+        "Choose which agents may search. Each query goes to Exa, so leave private information out of searches.",
+        "Choose Save & Connect, then review web_search_exa under Tool permissions."
+      ],
+      "scopes_note": "This connection requests only the web_search_exa tool. Exa may limit the number of free searches.",
+      "read_only_option": null,
+      "docs_url": "https://github.com/exa-labs/exa-mcp-server",
+      "licence": "Hosted service, server source MIT",
+      "version": "hosted",
+      "requires": [],
+      "network": "mcp.exa.ai receives your search terms.",
+      "warning": "Treat search results as untrusted web content.",
+      "triggers": false
+    },
+    {
+      "id": "brave-search",
+      "label": "Brave Search",
+      "category": "search",
+      "publisher": "Brave",
+      "summary": "Web, news, image and video search with the Brave Search API.",
+      "transport": "stdio",
+      "auth": "token",
+      "server": {
+        "command": "npx",
+        "args": ["-y", "@brave/brave-search-mcp-server@2.2.0", "--transport", "stdio"],
+        "env": {"BRAVE_API_KEY": "{api_key}"}
+      },
+      "fields": [
+        {"slot": "api_key", "label": "API key", "secret": true, "required": true, "kind": "text",
+         "help": "A Brave Search API key.", "placeholder": ""}
+      ],
+      "setup": [
+        "Sign in at api-dashboard.search.brave.com and subscribe to a plan; a free plan exists.",
+        "Open API keys, create a key, and paste it here."
+      ],
+      "scopes_note": "The key only runs searches.",
+      "read_only_option": null,
+      "key_check": {"tool": "brave_web_search", "args": {"query": "weather", "count": 1}},
+      "docs_url": "https://github.com/brave/brave-search-mcp-server",
+      "licence": "MIT",
+      "version": "2.2.0",
+      "requires": ["node"],
+      "network": "api.search.brave.com. Search terms are sent to Brave.",
+      "warning": "",
+      "triggers": false
+    },
+    {
+      "id": "tavily",
+      "label": "Tavily",
+      "category": "search",
+      "publisher": "Tavily",
+      "summary": "Web search, page extraction and site crawling with the Tavily API.",
+      "transport": "stdio",
+      "auth": "token",
+      "server": {
+        "command": "npx",
+        "args": ["-y", "tavily-mcp@0.2.22"],
+        "env": {"TAVILY_API_KEY": "{api_key}"}
+      },
+      "fields": [
+        {"slot": "api_key", "label": "API key", "secret": true, "required": true, "kind": "text",
+         "help": "A Tavily API key.", "placeholder": "tvly-..."}
+      ],
+      "setup": [
+        "Sign in at app.tavily.com and copy an API key from the overview page.",
+        "Paste it here."
+      ],
+      "scopes_note": "The key only runs searches and page reads.",
+      "read_only_option": null,
+      "key_check": {"tool": "tavily_search", "args": {"query": "weather", "max_results": 1}},
+      "docs_url": "https://github.com/tavily-ai/tavily-mcp",
+      "licence": "MIT",
+      "version": "0.2.22",
+      "requires": ["node"],
+      "network": "api.tavily.com. Search terms and page addresses are sent to Tavily.",
+      "warning": "Page text is untrusted.",
+      "triggers": false
+    },
+    {
+      "id": "exa",
+      "label": "Exa",
+      "category": "search",
+      "publisher": "Exa",
+      "summary": "Web search, page fetching and research agents on the server Exa hosts.",
+      "transport": "http",
+      "auth": "token",
+      "server": {
+        "url": "https://mcp.exa.ai/mcp",
+        "headers": {"Authorization": "Bearer {api_key}"}
+      },
+      "fields": [
+        {"slot": "api_key", "label": "API key", "secret": true, "required": false, "kind": "text",
+         "help": "Optional; without a key the server works anonymously with rate limits.", "placeholder": ""}
+      ],
+      "setup": [
+        "Sign in at dashboard.exa.ai, open API keys, and create a key.",
+        "Paste it here, or leave it empty for anonymous use."
+      ],
+      "scopes_note": "The key runs searches and research agents billed to your Exa account.",
+      "read_only_option": null,
+      "docs_url": "https://github.com/exa-labs/exa-mcp-server",
+      "licence": "Hosted service; server source MIT",
+      "version": "hosted",
+      "requires": [],
+      "network": "mcp.exa.ai. Search terms are sent to Exa.",
+      "warning": "Page text is untrusted.",
+      "triggers": false
+    },
+    {
+      "id": "firecrawl-local",
+      "label": "Firecrawl Local",
+      "category": "search",
+      "publisher": "Firecrawl",
+      "summary": "Read one public page as Markdown on the computer running Eva, without a Firecrawl account.",
+      "transport": "stdio",
+      "auth": "none",
+      "server": {"command": "eva", "args": ["mcp", "firecrawl-local"], "env": {}},
+      "fields": [],
+      "setup": [
+        "On a supported Mac or Linux host, install current Rust with Cargo and a C compiler. Use Xcode Command Line Tools on macOS or your distribution’s C build tools on Linux.",
+        "Choose Install & Connect to download and build Firecrawl Local 0.1.1 from crates.io in Eva’s data folder. Allow several minutes and free disk space.",
+        "Share firecrawl_read_page to read a public page. It does not search. Free web search (Exa) can, and it is optional."
+      ],
+      "scopes_note": "One public URL per request. No search, login, browser, crawling, JavaScript rendering or Firecrawl Cloud fallback.",
+      "read_only_option": {"note": "Always read only. The tool fetches one public page and returns a limited Markdown excerpt."},
+      "docs_url": "https://docs.firecrawl.dev/quickstarts/firecrawl-local",
+      "licence": "AGPL-3.0",
+      "version": "0.1.1",
+      "requires": ["cargo", "rustc", "cc"],
+      "network": "Installation downloads the pinned package and its locked dependencies from crates.io. The Eva host contacts the requested site and public redirects.",
+      "warning": "Only share public URLs. The website sees the request and your selected model receives the page excerpt. Some pages refuse automated access.",
+      "triggers": false
+    },
+    {
+      "id": "firecrawl-free",
+      "label": "Firecrawl (no key)",
+      "category": "search",
+      "publisher": "Firecrawl",
+      "summary": "Try Firecrawl’s public search, page reader and document parser where anonymous access is available.",
+      "transport": "http",
+      "auth": "none",
+      "server": {
+        "url": "https://mcp.firecrawl.dev/v2/mcp",
+        "headers": {}
+      },
+      "fields": [],
+      "setup": [
+        "Connect without a key to try search, page reading and document parsing. Sharing starts off.",
+        "Choose Save & Connect and check the tool list for firecrawl_search, firecrawl_scrape and firecrawl_parse."
+      ],
+      "scopes_note": "Firecrawl may list tools but decline anonymous requests. If that happens, use Firecrawl (API key) or the optional Free web search (Exa) for public searches.",
+      "read_only_option": null,
+      "docs_url": "https://github.com/firecrawl/firecrawl-mcp-server",
+      "licence": "Hosted service",
+      "version": "hosted",
+      "requires": [],
+      "network": "Firecrawl receives your searches, page addresses and any documents you submit.",
+      "warning": "Firecrawl receives your searches, pages and documents. Only send public information.",
+      "triggers": false
+    },
+    {
+      "id": "firecrawl-cloud",
+      "label": "Firecrawl (API key)",
+      "category": "search",
+      "publisher": "Firecrawl",
+      "summary": "Crawl and map websites, read pages and search with a hosted Firecrawl account.",
+      "transport": "http",
+      "auth": "token",
+      "server": {
+        "url": "https://mcp.firecrawl.dev/v2/mcp",
+        "headers": {"Authorization": "Bearer {api_key}"}
+      },
+      "fields": [
+        {"slot": "api_key", "label": "API key", "secret": true, "required": true, "kind": "text",
+         "help": "A Firecrawl API key.", "placeholder": "fc-..."}
+      ],
+      "setup": [
+        "Open Get an API key, sign in at Firecrawl and copy your key from API Keys.",
+        "Paste it into the API key field. Choose Save & Connect and review the tools before sharing."
+      ],
+      "scopes_note": "The key spends credits on your Firecrawl account.",
+      "read_only_option": null,
+      "docs_url": "https://github.com/firecrawl/firecrawl-mcp-server",
+      "licence": "Hosted service; server source MIT",
+      "version": "hosted",
+      "requires": [],
+      "network": "mcp.firecrawl.dev and the sites it reads.",
+      "warning": "Page text is untrusted.",
+      "triggers": false
+    },
+    {
+      "id": "huggingface",
+      "label": "Hugging Face",
+      "category": "docs",
+      "publisher": "Hugging Face",
+      "summary": "Search models, datasets, papers and Spaces on the Hugging Face Hub.",
+      "transport": "http",
+      "auth": "token",
+      "sign_in": "https://huggingface.co/mcp",
+      "server": {
+        "url": "https://huggingface.co/mcp",
+        "headers": {"Authorization": "Bearer {token}"}
+      },
+      "fields": [
+        {"slot": "token", "label": "Access token", "secret": true, "required": false, "kind": "text",
+         "help": "Optional; without a token only public data is read.", "placeholder": "hf_..."}
+      ],
+      "setup": [
+        "Open huggingface.co/settings/tokens and create a token of type Read.",
+        "Paste it here, or leave it empty to read public data only."
+      ],
+      "scopes_note": "A Read token cannot change your repositories.",
+      "read_only_option": null,
+      "docs_url": "https://github.com/huggingface/hf-mcp-server",
+      "licence": "Hosted service; server source MIT",
+      "version": "hosted",
+      "requires": [],
+      "network": "huggingface.co.",
+      "warning": "",
+      "triggers": false
+    },
+    {
+      "id": "n8n",
+      "label": "n8n",
+      "category": "automation",
+      "publisher": "czlonkowski (community)",
+      "summary": "n8n node documentation, and workflow management on your own n8n instance.",
+      "transport": "stdio",
+      "auth": "token",
+      "server": {
+        "command": "npx",
+        "args": ["-y", "n8n-mcp@2.103.2"],
+        "env": {
+          "MCP_MODE": "stdio",
+          "LOG_LEVEL": "error",
+          "DISABLE_CONSOLE_OUTPUT": "true",
+          "N8N_MCP_TELEMETRY_DISABLED": "true",
+          "N8N_API_URL": "{api_url}",
+          "N8N_API_KEY": "{api_key}"
+        }
+      },
+      "fields": [
+        {"slot": "api_url", "label": "n8n address", "secret": false, "required": false, "kind": "url",
+         "help": "Leave empty to use the node documentation tools only.", "placeholder": ""},
+        {"slot": "api_key", "label": "n8n API key", "secret": true, "required": false, "kind": "text",
+         "help": "Needed only with an n8n address.", "placeholder": ""}
+      ],
+      "setup": [
+        "In n8n open Settings, then n8n API, and create an API key.",
+        "Enter your n8n address and paste the key here. Without them the server offers node documentation only."
+      ],
+      "scopes_note": "The API key can create, change and run workflows on that instance.",
+      "read_only_option": null,
+      "docs_url": "https://github.com/czlonkowski/n8n-mcp",
+      "licence": "MIT",
+      "version": "2.103.2",
+      "requires": ["node"],
+      "network": "The n8n address you enter. Usage statistics are switched off here.",
+      "warning": "Community project, not published by n8n. Needs Node.js 22 or later.",
+      "triggers": false
+    },
+    {
+      "id": "vapi",
+      "label": "Vapi (phone calls)",
+      "category": "voice",
+      "publisher": "Vapi",
+      "summary": "Voice assistants, phone numbers and outbound calls on the MCP server Vapi hosts.",
+      "transport": "http",
+      "auth": "token",
+      "sign_in": "https://mcp.vapi.ai/mcp",
+      "server": {
+        "url": "https://mcp.vapi.ai/mcp",
+        "headers": {"Authorization": "Bearer {api_key}"}
+      },
+      "fields": [
+        {"slot": "api_key", "label": "Private API key", "secret": true, "required": true, "kind": "text",
+         "help": "A private API key from the Vapi dashboard.", "placeholder": ""}
+      ],
+      "setup": [
+        "Sign in at dashboard.vapi.ai, open the API keys page, and copy a private key.",
+        "Paste it here."
+      ],
+      "scopes_note": "The key can place real calls billed to your account.",
+      "read_only_option": null,
+      "docs_url": "https://github.com/VapiAI/mcp-server",
+      "licence": "Hosted service; server source MIT",
+      "version": "hosted",
+      "requires": [],
+      "network": "mcp.vapi.ai, which places calls through Vapi.",
+      "warning": "Places real phone calls. Keep factories that use it behind the approval gate.",
+      "triggers": false
+    },
+    {
+      "id": "elevenlabs",
+      "label": "ElevenLabs (voice)",
+      "category": "voice",
+      "publisher": "ElevenLabs",
+      "summary": "Text to speech, speech to text, voice design and voice agents with ElevenLabs.",
+      "transport": "stdio",
+      "auth": "token",
+      "server": {
+        "command": "uvx",
+        "args": ["elevenlabs-mcp@0.12.2"],
+        "env": {"ELEVENLABS_API_KEY": "{api_key}", "ELEVENLABS_MCP_BASE_PATH": "{base_path}"}
+      },
+      "fields": [
+        {"slot": "api_key", "label": "API key", "secret": true, "required": true, "kind": "text",
+         "help": "An ElevenLabs API key.", "placeholder": ""},
+        {"slot": "base_path", "label": "Folder for audio files", "secret": false, "required": false, "kind": "path",
+         "help": "Use a folder on the computer running Eva. The default is the Desktop folder there.", "placeholder": "~/Music/agent"}
+      ],
+      "setup": [
+        "Sign in at elevenlabs.io, open your profile's API keys page, and create a key.",
+        "Paste it here, and choose a folder for the audio files the server writes."
+      ],
+      "scopes_note": "The key spends credits on your ElevenLabs account.",
+      "read_only_option": null,
+      "docs_url": "https://github.com/elevenlabs/elevenlabs-mcp",
+      "licence": "MIT",
+      "version": "0.12.2",
+      "requires": ["uv"],
+      "network": "api.elevenlabs.io.",
+      "warning": "Reads and writes files in the audio folder.",
+      "triggers": false
+    },
+    {
+      "id": "telnyx",
+      "label": "Telnyx (phone and messaging)",
+      "category": "voice",
+      "publisher": "Telnyx",
+      "summary": "Telnyx communications APIs, such as numbers, messaging and calls, through Telnyx's own MCP server.",
+      "transport": "stdio",
+      "auth": "token",
+      "server": {
+        "command": "npx",
+        "args": ["-y", "@telnyx/mcp@0.1.0"],
+        "env": {"TELNYX_API_KEY": "{api_key}"}
+      },
+      "fields": [
+        {"slot": "api_key", "label": "API key", "secret": true, "required": true, "kind": "text",
+         "help": "A Telnyx API key.", "placeholder": "KEY..."}
+      ],
+      "setup": [
+        "Sign in at portal.telnyx.com, open API Keys, and create a key.",
+        "Paste it here."
+      ],
+      "scopes_note": "The key can send messages and place calls billed to your account.",
+      "read_only_option": null,
+      "docs_url": "https://github.com/team-telnyx/ai",
+      "licence": "MIT",
+      "version": "0.1.0",
+      "requires": ["node"],
+      "network": "api.telnyx.com.",
+      "warning": "Can send messages and place real calls. Keep factories that use it behind the approval gate.",
+      "triggers": false
+    },
+    {
+      "id": "eva-browser",
+      "label": "Eva Browser Tests",
+      "category": "browser",
+      "publisher": "Eva",
+      "summary": "Check a local web app's title, visible text and layout or take a screenshot using a fresh headless browser for each test.",
+      "transport": "stdio",
+      "auth": "none",
+      "server": {
+        "command": "eva",
+        "args": ["mcp", "browser"],
+        "env": {"EVA_BROWSER_ORIGIN": "{origin}"}
+      },
+      "fields": [
+        {"slot": "origin", "label": "Local app address", "secret": false, "required": true, "kind": "url",
+         "default": "http://127.0.0.1:3000", "help": "Use localhost or 127.0.0.1 on the computer running Eva. Include the port and leave out the page path, for example http://localhost:3000.", "placeholder": "http://127.0.0.1:3000"}
+      ],
+      "setup": [
+        "Start the web app on the computer running Eva, even if you open Eva elsewhere. That computer needs Chrome, Chromium or Edge. A Mac needs Eva’s small browser instead, which you get under Settings, Health checks.",
+        "Save and test the connection. Ask Eva to check a page or take a screenshot. If the page fails to load, check the app and port on that computer."
+      ],
+      "scopes_note": "Each test starts with an empty browser profile and opens a path on the configured local app.",
+      "read_only_option": null,
+      "docs_url": "https://developer.chrome.com/docs/chromium/headless",
+      "licence": "MIT",
+      "version": "builtin",
+      "requires": [],
+      "network": "The app can load resources and make requests as it would in a browser.",
+      "warning": "Only use a trusted development server. Opening a page runs its scripts.",
+      "triggers": false
+    },
+    {
+      "id": "playwright",
+      "label": "Playwright browser",
+      "category": "browser",
+      "publisher": "Microsoft",
+      "summary": "A browser the agent drives through page snapshots, with an in-memory profile.",
+      "transport": "stdio",
+      "auth": "none",
+      "server": {
+        "command": "npx",
+        "args": ["-y", "@playwright/mcp@0.0.86", "--isolated"]
+      },
+      "fields": [],
+      "setup": [
+        "Install Node.js LTS with npm on the computer running Eva, and stable Google Chrome unless it is a Mac. There Eva’s small browser does the work.",
+        "Check node --version and npm --version on that computer. Older accounts may also need npx.",
+        "Choose Install & connect to download the adapter, or Save & Connect if it is already installed. Playwright starts a separate browser with a fresh profile when a tool needs it.",
+        "Share with a compatible agent, then ask it to open a test page you control and report its title."
+      ],
+      "scopes_note": "",
+      "read_only_option": null,
+      "docs_url": "https://github.com/microsoft/playwright-mcp",
+      "licence": "Apache-2.0",
+      "version": "0.0.86",
+      "requires": ["node"],
+      "network": "Sites the agent opens.",
+      "warning": "Runs JavaScript in pages. It is not a security boundary.",
+      "triggers": false
+    },
+    {
+      "id": "chrome-devtools",
+      "label": "Chrome DevTools",
+      "category": "browser",
+      "publisher": "Google",
+      "summary": "Chrome with DevTools: network, console, performance traces and screenshots.",
+      "transport": "stdio",
+      "auth": "none",
+      "server": {
+        "command": "npx",
+        "args": ["-y", "chrome-devtools-mcp@1.13.0", "--isolated", "--no-usage-statistics", "--no-performance-crux"],
+        "env": {"CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS": "1"}
+      },
+      "fields": [],
+      "setup": [
+        "Install Node.js LTS with npm on the computer running Eva, and stable Google Chrome unless it is a Mac. There Eva’s small browser does the work.",
+        "Choose Install & connect to download the adapter, or Save & Connect if it is already installed. Share with a compatible agent and ask it to open your test page and check the console. Chrome starts with a temporary profile.",
+        "When saving a screenshot, use a path inside the plugin’s OS temporary directory. Chrome DevTools restricts writes outside its workspace."
+      ],
+      "scopes_note": "",
+      "read_only_option": null,
+      "docs_url": "https://github.com/ChromeDevTools/chrome-devtools-mcp",
+      "licence": "Apache-2.0",
+      "version": "1.13.0",
+      "requires": ["node"],
+      "network": "Sites the agent opens. Usage statistics, CrUX lookups and update checks are switched off here.",
+      "warning": "Exposes the content of the browser it controls.",
+      "triggers": false
+    },
+    {
+      "id": "my-chrome",
+      "label": "My Chrome (signed in)",
+      "category": "browser",
+      "publisher": "Google",
+      "summary": "The Chrome you already have open, with your sign-ins. Used when you ask for it in a chat, and by a routine you chose it for.",
+      "transport": "stdio",
+      "auth": "none",
+      "server": {
+        "command": "npx",
+        "args": ["-y", "chrome-devtools-mcp@1.13.0", "--autoConnect", "--no-usage-statistics", "--no-performance-crux", "--no-javascript-evaluation", "--no-file-navigations", "--no-category-network", "--no-category-performance", "--no-category-emulation", "--no-category-memory", "--experimental-structured-content"],
+        "env": {"CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS": "1"}
+      },
+      "fields": [],
+      "setup": [
+        "Open Google Chrome 144 or newer on the computer that runs Eva. That computer also needs Node.js LTS with npm.",
+        "Paste chrome://inspect/#remote-debugging into Chrome’s address bar and turn on “Allow remote debugging for this browser instance”.",
+        "Add this connection, then choose Share with Eva.",
+        "In a chat with Eva Native, ask for your own Chrome. When Chrome asks about the connection, choose Allow. Chrome asks again after Chrome or Eva was restarted.",
+        "To finish, choose Stop sharing. That also ends it for every routine. You can also turn remote debugging off again at the same Chrome address."
+      ],
+      "scopes_note": "In a chat, reading can be allowed for that chat and steps that change something ask every time. A routine you chose My Chrome for only opens and reads the websites you listed. Other agents and project launches cannot use it.",
+      "read_only_option": null,
+      "docs_url": "https://github.com/ChromeDevTools/chrome-devtools-mcp",
+      "licence": "Apache-2.0",
+      "version": "1.13.0",
+      "requires": ["node"],
+      "network": "Pages you have open and pages the agent opens. Usage statistics, CrUX lookups and update checks are switched off here.",
+      "warning": "In a chat the agent can see your open tabs and signed-in pages, such as mail. That text goes to the model you chose. After you approve a step, it acts as you.",
+      "triggers": false
+    },
+    {
+      "id": "blender",
+      "label": "Blender",
+      "category": "3d",
+      "publisher": "Blender Lab",
+      "summary": "Make, render and export 3D scenes and models (such as .glb) in Blender, inspect .blend files, and search the Blender Python and manual docs.",
+      "transport": "stdio",
+      "auth": "none",
+      "server": {
+        "command": "uvx",
+        "args": ["--from", "git+https://projects.blender.org/lab/blender_mcp.git@2cea8d566dde07fbac28a61d698909d69724e853#subdirectory=mcp", "blender-mcp"],
+        "env": {"BLENDER_PATH": "{blender_path}"}
+      },
+      "fields": [
+        {"slot": "blender_path", "label": "Blender path", "secret": false, "required": false, "kind": "path",
+         "help": "Use the path on the computer running Eva. A Windows install folder or macOS Blender.app also works. Leave blank for documentation tools or if blender is on Eva’s PATH.", "placeholder": "Full path to Blender"}
+      ],
+      "setup": [
+        "Install uv, Git and Python 3.10 or newer on the computer running Eva. For scene tools, install Blender 5.1 or newer there too.",
+        "Example paths are C:\\Program Files\\Blender Foundation\\Blender 5.3\\blender.exe on Windows, /usr/bin/blender on Linux and /Applications/Blender.app/Contents/MacOS/Blender on macOS.",
+        "Choose Install & connect to download the adapter, or Save & Connect if it is already installed. For download issues, check uv --version, git --version and access to projects.blender.org and PyPI.",
+        "Documentation search works without Blender. Tools ending in _for_cli start Blender in the background without the add-on.",
+        "If live tools cannot reach localhost:9876, open Blender on the computer running Eva and enable Blender Lab's MCP add-on. Without a display, run blender --background --online-mode --command blender_mcp --host 127.0.0.1 --port 9876."
+      ],
+      "scopes_note": "No account or key. Blender runs with the permissions of the account that starts it.",
+      "read_only_option": {"note": "The server has no read-only switch. Keep the code and render tools on Ask."},
+      "docs_url": "https://www.blender.org/lab/mcp-server/",
+      "licence": "GPL-3.0-or-later",
+      "version": "v1.0.3",
+      "requires": ["uv", "git"],
+      "network": "uv uses Git to download the server from projects.blender.org. Live tools connect to Blender on localhost:9876 by default.",
+      "warning": "Code tools can run arbitrary Python in Blender and read, change or delete files on the computer running it.",
+      "triggers": false
+    },
+    {
+      "id": "workbench-voice",
+      "label": "Phone calls (Twilio, Telnyx or Vapi)",
+      "category": "voice",
+      "publisher": "Agent Workbench",
+      "summary": "Phone calls and spoken reminders, only to the phone numbers you allow.",
+      "transport": "stdio",
+      "auth": "token",
+      "server": {
+        "command": "python",
+        "args": ["native_plugins/voice_call_mcp.py"],
+        "env": {
+          "AW_VOICE_PROVIDER": "{provider}",
+          "AW_VOICE_ACCOUNT_ID": "{account_id}",
+          "AW_VOICE_API_KEY": "{api_key}",
+          "AW_VOICE_FROM_NUMBER": "{from_number}",
+          "AW_VOICE_WEBHOOK_SECRET": "{webhook_secret}",
+          "AW_VOICE_ALLOWLIST": "{allowlist}"
+        }
+      },
+      "fields": [
+        {"slot": "provider", "label": "Provider", "secret": false, "required": true, "kind": "text",
+         "default": "twilio", "help": "Voice provider: twilio, telnyx or vapi.", "placeholder": "twilio"},
+        {"slot": "account_id", "label": "Account or connection ID", "secret": false, "required": true, "kind": "text",
+         "help": "Twilio Account SID, Telnyx Connection ID or Vapi Phone Number ID.", "placeholder": "AC..."},
+        {"slot": "api_key", "label": "Auth token or API key", "secret": true, "required": true, "kind": "text",
+         "help": "Kept in the system credential vault.", "placeholder": ""},
+        {"slot": "from_number", "label": "Caller number (E.164)", "secret": false, "required": true, "kind": "text",
+         "help": "Your provisioned phone number in E.164 format.", "placeholder": "+15551234567"},
+        {"slot": "allowlist", "label": "Allowed numbers (E.164)", "secret": false, "required": true, "kind": "text",
+         "help": "Comma-separated E.164 numbers allowed for calls and webhooks.", "placeholder": "+15551234567"},
+        {"slot": "webhook_secret", "label": "Webhook signing secret", "secret": true, "required": false, "kind": "text",
+         "help": "Optional separate webhook secret; falls back to the provider auth token, never a default.", "placeholder": ""}
+      ],
+      "setup": [
+        "Choose your provider (twilio, telnyx or vapi) and copy your account or connection ID.",
+        "Paste your API key or auth token so Workbench stores it in your system keychain.",
+        "Enter your caller number and the comma-separated allowlist of E.164 phone numbers permitted to call or receive calls."
+      ],
+      "scopes_note": "Outbound calls are restricted strictly to the configured E.164 allowlist.",
+      "read_only_option": {"env": {"AW_VOICE_READ_ONLY": "1"}, "note": "Read-only mode blocks placing calls and only allows status and webhook checks."},
+      "docs_url": "https://github.com/jamesarslan/local-agent-workbench",
+      "licence": "MIT",
+      "version": "builtin",
+      "requires": ["python"],
+      "network": "Calls api.twilio.com, api.telnyx.com or api.vapi.ai depending on provider.",
+      "warning": "Can place real phone calls when read-only is switched off. Keep behind an approval gate.",
+      "triggers": false
+    },
+    {
+      "id": "workbench-browser",
+      "label": "Browser control (Chrome)",
+      "category": "browser",
+      "publisher": "Agent Workbench",
+      "summary": "Inspect pages, take screenshots and open web addresses in a local Chrome browser.",
+      "transport": "stdio",
+      "auth": "none",
+      "server": {
+        "command": "python",
+        "args": ["native_plugins/browser_control_mcp.py"],
+        "env": {
+          "AW_CDP_URL": "{cdp_url}"
+        }
+      },
+      "fields": [
+        {"slot": "cdp_url", "label": "DevTools loopback URL", "secret": false, "required": true, "kind": "url",
+         "default": "http://127.0.0.1:9222", "help": "Use the DevTools port on the computer running Eva. Both localhost and 127.0.0.1 refer to that computer, even when you view Eva remotely.", "placeholder": "http://127.0.0.1:9222"}
+      ],
+      "setup": [
+        "Requires a separate Workbench Python script. For local app tests use Eva Browser Tests, included with Eva.",
+        "On the computer running Eva, start Chrome or Chromium with a separate test profile and --remote-debugging-port=9222 bound to 127.0.0.1.",
+        "If the connection fails, check the browser's debugging port there. Keep the address on localhost or 127.0.0.1."
+      ],
+      "scopes_note": "Refuses non-loopback DevTools endpoints and blocks file:// or javascript:// navigation.",
+      "read_only_option": {"env": {"AW_BROWSER_READ_ONLY": "1"}, "note": "Read-only mode allows listing tabs, reading text and screenshots, and blocks navigation."},
+      "docs_url": "https://github.com/jamesarslan/local-agent-workbench",
+      "licence": "MIT",
+      "version": "builtin",
+      "requires": ["python"],
+      "network": "Connects to a browser on the computer running Eva over loopback.",
+      "warning": "Can read open tabs in the attached Chrome instance.",
+      "triggers": false
+    },
+    {
+      "id": "workbench-workboard",
+      "label": "Job list",
+      "category": "automation",
+      "publisher": "Agent Workbench",
+      "summary": "A list of jobs on this computer. Agents and factories take a job, finish it, or try it again up to a limit.",
+      "transport": "stdio",
+      "auth": "none",
+      "server": {
+        "command": "python",
+        "args": ["native_plugins/work_board_mcp.py"],
+        "env": {
+          "AW_WORKBOARD_DB": "{db_path}"
+        }
+      },
+      "fields": [
+        {"slot": "db_path", "label": "Database file (optional)", "secret": false, "required": false, "kind": "path",
+         "help": "Use a path on the computer running Eva. Leave blank to use Workbench's default SQLite database there.", "placeholder": ""}
+      ],
+      "setup": [
+        "Add the account with no credentials required.",
+        "Optionally choose a custom path for the local SQLite database file, or leave it empty for the default."
+      ],
+      "scopes_note": "Job state stays in SQLite on the computer running Eva.",
+      "read_only_option": {"env": {"AW_WORKBOARD_READ_ONLY": "1"}, "note": "Agents can look at waiting and failed jobs, and change nothing."},
+      "docs_url": "https://github.com/jamesarslan/local-agent-workbench",
+      "licence": "MIT",
+      "version": "builtin",
+      "requires": ["python"],
+      "network": "None. Runs completely locally.",
+      "warning": "",
+      "triggers": false
+    },
+    {
+      "id": "workbench-notify",
+      "label": "Desktop notifications",
+      "category": "automation",
+      "publisher": "Agent Workbench",
+      "summary": "A notice on this computer, with your own sound if you like, when a factory finishes or waits for a yes.",
+      "transport": "stdio",
+      "auth": "none",
+      "server": {
+        "command": "python",
+        "args": ["native_plugins/notify_mcp.py"],
+        "env": {
+          "AW_NOTIFY_CONFIG": "{config_path}"
+        }
+      },
+      "fields": [
+        {"slot": "config_path", "label": "Hook config file (optional)", "secret": false, "required": false, "kind": "path",
+         "help": "Use a path on the computer running Eva. Leave blank for notify-hooks.json in Workbench's data folder there.", "placeholder": ""}
+      ],
+      "setup": [
+        "Notifications and sound hooks run on the computer running Eva, even when you view Eva remotely.",
+        "No audio files ship with Workbench; point any event hook to your own local .wav or .mp3 file."
+      ],
+      "scopes_note": "Runs only local OS notification commands without a shell.",
+      "read_only_option": {"env": {"AW_NOTIFY_READ_ONLY": "1"}, "note": "Read-only mode lets agents inspect hooks without changing them or firing notifications."},
+      "docs_url": "https://github.com/jamesarslan/local-agent-workbench",
+      "licence": "MIT",
+      "version": "builtin",
+      "requires": ["python"],
+      "network": "None. Runs completely locally.",
+      "warning": "",
+      "triggers": false
+    },
+    {
+      "id": "neptune-memory",
+      "label": "NeptuneMemory (AWS)",
+      "category": "work",
+      "publisher": "AWS (optional)",
+      "summary": "Use a registered Amazon Neptune Analytics graph through the installed NeptuneMemory launcher.",
+      "transport": "stdio",
+      "auth": "none",
+      "server": {
+        "command": "eva",
+        "args": ["mcp", "neptune"],
+        "env": { "EVA_NEPTUNE_GRAPH": "{graph}" }
+      },
+      "fields": [
+        {
+          "slot": "graph",
+          "label": "Registered graph alias",
+          "secret": false,
+          "required": true,
+          "kind": "text",
+          "help": "Use the short name from neptune-memory graph list on this computer. The vendor registration supplies the region and AWS profile.",
+          "placeholder": "studio"
+        }
+      ],
+      "setup": [
+        "On macOS or Linux, use the linked NeptuneMemory 2.45.2 checkout with its Python environment and standard launcher in ~/.local/bin. Eva does not run vendor setup.",
+        "Check the registered alias with neptune-memory graph list. Use a new account for a different graph or an older endpoint connection.",
+        "Connecting can contact AWS to verify your identity. Review the tools before sharing. A graph query can start a billable session."
+      ],
+      "scopes_note": "Uses the registered graph in a fresh session. Eva folder notes and graph scopes are separate. Do not reassign the alias while shared.",
+      "read_only_option": null,
+      "docs_url": "https://github.com/aws/neptune-memory/blob/bcf9ead3b178254723acdb7177e359a0bc7009ba/skills/neptune-memory-get-started/SKILL.md",
+      "licence": "Apache-2.0",
+      "version": "builtin",
+      "requires": ["neptune-memory"],
+      "network": "AWS sign-in checks, the registered Neptune Analytics graph and any services used by the tools you allow.",
+      "warning": "No read-only mode. Tools can change shared data, dispatch work and incur charges. Isolated agent profiles may lack the vendor setup.",
+      "triggers": false
+    }
+  ]
+}
