@@ -119,7 +119,13 @@ fn read_file(args: &Value, ctx: &ToolContext<'_>, machine: Arc<dyn Machine>) -> 
     let sent = ctx.workspace.attached(raw_path).map(Path::to_path_buf);
     let resolved = match sent.map_or_else(|| ctx.workspace.resolve_existing(raw_path), Ok) {
         Ok(p) => p,
-        Err(e) => return ToolOutput::err(missing_path_error(ctx.workspace, raw_path, &e.to_string())),
+        Err(e) => {
+            let mut error = ToolOutput::err(missing_path_error(ctx.workspace, raw_path, &e.to_string()));
+            if error.content.ends_with(super::paths::OUTSIDE_GUIDANCE) {
+                error.summary = crate::phrases::OUTSIDE_WORKSPACE.into();
+            }
+            return error;
+        }
     };
     if resolved.is_dir() {
         return ToolOutput::err(format!(
@@ -127,9 +133,14 @@ fn read_file(args: &Value, ctx: &ToolContext<'_>, machine: Arc<dyn Machine>) -> 
         ));
     }
 
-    let shown = match eva_files::read(&resolved, raw_path, machine, ctx.cancel) {
-        Ok(shown) => shown,
-        Err(why) => return ToolOutput::err(format!("'{raw_path}' was not read. {why}")),
+    // Document conversion may start host programs. Only read text in a sandbox.
+    let shown = if ctx.workspace.commands_sandboxed() {
+        None
+    } else {
+        match eva_files::read(&resolved, raw_path, machine, ctx.cancel) {
+            Ok(shown) => shown,
+            Err(why) => return ToolOutput::err(format!("'{raw_path}' was not read. {why}")),
+        }
     };
     let (content, about, pictures) = match shown {
         Some(shown) if shown.text.trim().is_empty() => {

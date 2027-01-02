@@ -11,7 +11,9 @@ use std::time::Duration;
 
 mod account;
 mod check;
+mod behavior;
 mod connect;
+mod planning;
 mod window;
 mod progress;
 mod room;
@@ -20,7 +22,7 @@ pub(crate) mod told;
 pub(crate) mod run;
 use connect::{connect_run, resolve_start_in, ResolvedStart};
 pub(crate) use connect::{
-    connect, lane_key, load_resume_lanes, missing_saved_folder_message, opening_in_line, reach,
+    connect, lane_key, preset_lane, load_resume_lanes, missing_saved_folder_message, opening_in_line, reach,
     resolve_named_session_target, saved_lane_binding_error, session_matches_folder, usable,
     Connection, Listens, SavedChat, SavedLaneBinding, BY_KEY, BY_SERVICE_ACCOUNT,
     NO_SAVED_FOLDER_MESSAGE, WHO,
@@ -94,9 +96,26 @@ impl AskArg {
 
 #[derive(Args, Debug, Clone, Default)]
 pub struct HarnessCommonArgs {
+    // Only foreground Native runs can set this flag, after checking conflicting inputs.
+    #[arg(skip)]
+    pub(crate) sandbox_commands: bool,
+
     /// Folder to work in (defaults to the current folder).
     #[arg(long)]
     pub workspace: Option<PathBuf>,
+
+    /// Use the named Native model preset for this session (see eva native list).
+    #[arg(long, value_name = "NAME", conflicts_with_all = ["lane", "model", "provider", "account", "server", "project", "location", "session", "continue_session"])]
+    pub preset: Option<String>,
+
+    /// The folder UI resolves its preset before connecting. A chosen lane alone
+    /// is never permission to use another model for helpers.
+    #[arg(skip)]
+    pub(crate) folder_preset: Option<eva_helpers::presets::Preset>,
+
+    /// Work alone, even if the message asks for a swarm.
+    #[arg(long)]
+    pub no_workers: bool,
 
     /// Model provider to use (overrides settings.toml).
     #[arg(long, value_enum)]
@@ -139,7 +158,7 @@ pub struct HarnessCommonArgs {
     #[arg(long, visible_alias = "effort")]
     pub thinking: Option<String>,
 
-    /// Skip approval prompts for files or for everything.
+    /// Override --ask for file edits (files) or edits and commands (all).
     #[arg(long, value_enum)]
     pub allow: Option<AllowArg>,
 
@@ -370,6 +389,12 @@ pub(crate) fn configure_harness(
         },
     );
 
+    if harness.workspace().commands_sandboxed() {
+        harness = harness.with_standing_note(
+            "Use the available shell or command tool to run project tests and check your changes. Commands run offline in this project with system tools and a fresh temporary home. No downloads or Git metadata. Report the actual results, including any checks you could not run.",
+        );
+    }
+
     // What is connected can be another thing when the chat goes on, so it is not saved with it.
     let memory_note = memory.as_ref().filter(|_| args.system_prompt.is_none()).map(|(_, note)| (*note).to_string());
     for note in plugin_bridge.and_then(|b| b.catalogue_prompt_section()).into_iter().chain(memory_note) {
@@ -402,8 +427,20 @@ pub(crate) fn configure_harness(
         }
     }
 
-    for dir in eva_harness::project_skill_dirs(harness.workspace().root()) {
-        harness.add_skill_dir_if_new(dir);
+    if !args.sandbox_commands {
+        harness.register_tool(Box::new(crate::mcp_cmd::visuals::Terminal(eva_data_dir())));
+        if !args.no_web && eva_images::enabled(&eva_data_dir(), eva_images::Audience::Native) {
+            use crate::mcp_cmd::visuals::{Image, Terminal};
+            harness.register_tool(Box::new(Image(Terminal(eva_data_dir()))));
+        }
+        if args.system_prompt.is_none() {
+            harness = harness.with_standing_note(
+                "Use eva_create_visual for PDF documents, PNG charts, tables and drawings. It returns a local attachment path. Include it in your answer.",
+            );
+        }
+        for dir in eva_harness::project_skill_dirs(harness.workspace().root()) {
+            harness.add_skill_dir_if_new(dir);
+        }
     }
 
     if !args.no_kits {
@@ -510,6 +547,9 @@ fn check_allow_ceiling(allow: Option<AllowArg>) -> Result<(), String> {
 /// Runtime flags on `HarnessCommonArgs` that `eva-d` Work cannot preserve (budgets, limits,
 /// workspace additions, custom prompts, tool/kit/plugin overrides, experimental tuning).
 pub(crate) fn check_background_runtime_args(args: &HarnessCommonArgs) -> Result<(), String> {
+    if args.preset.is_some() || args.no_workers {
+        return Err("`--preset` and `--no-workers` cannot be used in the background.".into());
+    }
     if args.window.is_some() {
         return Err("`--window` cannot be used in the background.".into());
     }
@@ -610,6 +650,8 @@ const NOBODY_ANSWERS: &str = "Nobody answers questions during this run, so decid
 /// Everything for a run or a chat that prints and reads plain lines.
 struct PlainRun {
     mode: ApprovalMode,
+    planning: planning::Mode,
+    planning_decision: Option<planning::Choice>,
     args: HarnessCommonArgs,
     nobody: bool,
     extra_usage: Option<UsageObserver>,
@@ -645,6 +687,19 @@ impl PlainRun {
         let ResolvedStart { mut saved, workspace, moved_from_caller, same_session_folder } =
             resolve_start_in(eva_data_dir(), args, &caller, asking.opened().clone())
                 .map_err(|e| Failure::from(e.to_string()))?;
+        let workspace = if args.sandbox_commands {
+            if crate::own_programs::all().iter().any(|(_, program)| program.is_some()) {
+                return Err(Failure::new(run::EXIT_BAD_ARGUMENTS, "The command sandbox cannot run with custom step or status programs. Use a separate Eva home without them."));
+            }
+            let data = eva_data_dir();
+            let data = data.canonicalize().unwrap_or(data);
+            if workspace.root().starts_with(&data) || data.starts_with(workspace.root()) {
+                return Err(Failure::new(run::EXIT_BAD_ARGUMENTS, "Keep Eva's data folder separate from the sandbox project."));
+            }
+            workspace.with_command_sandbox().map_err(|e| Failure::new(run::EXIT_BAD_ARGUMENTS, e.to_string()))?
+        } else {
+            workspace
+        };
         let root = workspace.root().to_path_buf();
         if moved_from_caller && should_announce_opening_in(view, io::stdin().is_terminal(), io::stdout().is_terminal()) {
             let _ = crate::out_line(&crate::Style::detect_term().dim(&opening_in_line(&root)));
@@ -730,7 +785,7 @@ impl PlainRun {
         }
         if mode == ApprovalMode::Run {
             harness = harness.with_standing_note(NOBODY_ANSWERS);
-        } else {
+        } else if !args.no_workers {
             harness.register_tool(Box::new(crate::front::helpers::idle_task_tool(
                 args,
                 connection.settings.clone(),
@@ -765,10 +820,14 @@ impl PlainRun {
         asking.expect_careful(crate::judge_cmd::judge(&eva_data_dir()).untested(&connection.working()));
         let drawn = meter.map(|meter| (meter, asking.now()));
         protect_eva(false);
-        let approval = build_approval_gate(args, plugins.0.clone(), mode, &root, Arc::clone(&asking), ask);
+        let approval = approval_for_project(
+            args, plugins.0.clone(), mode, &root, Arc::clone(&asking), ask, harness.workspace().commands_sandboxed(),
+        );
         let helpers = crate::front::helpers::FolderHelpers::new(None);
         Ok(Self {
             mode,
+            planning: planning::Mode::Off,
+            planning_decision: None,
             args: args.clone(),
             nobody,
             extra_usage,
@@ -856,8 +915,20 @@ impl PlainRun {
         self.taken.asking(self.asking.now());
         self.asking.hears(crate::judge_cmd::talk(session, &message, self.connection.working()));
         self.harness.attach(eva_turns::sent_files(session));
-        let directives = eva_helpers::Directives::parse(prompt);
-        if let Some(notice) = directives.notice(self.connection.deepest_level(), eva_helpers::MAX_WORKERS) {
+        // Only the person can request more helpers or deeper thinking. Test
+        // output in a repair turn may contain arbitrary text.
+        let mut directives = if prompt.starts_with(eva_turns::FROM_EVA) {
+            eva_helpers::Directives::default()
+        } else {
+            eva_helpers::Directives::parse(prompt)
+        };
+        let planning = self.planning != planning::Mode::Off;
+        if planning {
+            // Even a swarm directive or a later failed check cannot start another worker.
+            directives.workers = false;
+        }
+        let limit = if self.args.no_workers { 0 } else { eva_helpers::MAX_WORKERS };
+        if let Some(notice) = directives.notice(self.connection.deepest_level(), limit) {
             if !self.taken.note(&notice) {
                 let _ = self.view.note(&notice);
             }
@@ -885,8 +956,13 @@ impl PlainRun {
             Some(deep) => self.connection.with_files_for(deep.as_ref()),
             None => self.connection.with_files(),
         };
-        let use_helpers = self.mode == ApprovalMode::Chat || directives.workers;
-        if use_helpers {
+        let mut planner = None;
+        let use_helpers = if planning {
+            was_new
+        } else {
+            self.mode == ApprovalMode::Chat || directives.workers || self.connection.preset_active
+        };
+        if use_helpers && !self.args.no_workers {
             self.helpers.set_sender(self.taken.sender());
             let cancel = self.ctrlc.cancel.clone();
             let nobody = self.nobody;
@@ -895,29 +971,50 @@ impl PlainRun {
                 Arc::new(move || ask_on_plain_terminal(cancel.clone()).map(|ask| taken.ask(ask)))
                     as Arc<dyn Fn() -> Option<AskPerson> + Send + Sync>
             });
+            let lane = if planning {
+                self.connection.routes.get("planner").cloned().unwrap_or_else(|| self.connection.helper_lane())
+            } else { self.connection.helper_lane() };
+            let plan = planning.then(|| planning::Planner::new(&lane));
+            let mut usage = self.extra_usage.clone();
+            if let Some(plan) = &plan {
+                usage = Some(plan.counting(usage));
+            }
+            let mut helper_args = self.args.clone();
+            if self.planning == planning::Mode::Optional {
+                // Reserve a step for the primary's routing decision.
+                helper_args.max_steps = helper_args.max_steps.saturating_sub(1);
+            }
             let task_tool = crate::front::helpers::build_turn_task_tool(crate::front::helpers::TurnTaskParams {
+                planner: planning,
+                folder_tools: !self.args.sandbox_commands && (directives.workers || !self.connection.preset_active),
                 plugins: self.plugins.0.clone(),
-                connection_lane: self.connection.lane(),
+                routes: if planning { Default::default() } else { self.connection.routes.clone() },
+                connection_lane: lane,
                 helper_options: self.connection.helper_options(),
                 conversation_model: self.connection.model.clone(),
                 window_tokens: window.window().tokens,
-                args: self.args.clone(),
+                args: helper_args,
                 settings: self.connection.settings.clone(),
                 mode: self.mode,
                 asking: Arc::clone(&self.asking),
                 one_question: Arc::clone(&self.one_question),
                 helpers: Arc::clone(&self.helpers),
                 meter: meter.cloned(),
-                extra_usage: self.extra_usage.clone(),
+                extra_usage: usage,
                 ask_in_chat: self.taken.sender(),
                 ask_plain,
             });
-            self.harness.register_tool(Box::new(task_tool));
+            if let Some(plan) = plan {
+                planner = Some((plan, task_tool));
+                self.harness.remove_tool("task");
+            } else {
+                self.harness.register_tool(Box::new(task_tool));
+            }
         } else {
             self.harness.remove_tool("task");
         }
         let prev_note = self.harness.standing_note().map(str::to_string);
-        let extra = directives.folder_instruction();
+        let extra = crate::front::helpers::instruction(&directives, self.args.no_workers, self.connection.preset_active && !planning);
         if !extra.is_empty() {
             let combined = match &prev_note {
                 Some(base) if !base.is_empty() => format!("{base}\n\n{extra}"),
@@ -929,41 +1026,59 @@ impl PlainRun {
         let mut output_started = false;
         let programs = Programs::here(self.harness.workspace().root());
         self.ctrlc.begin_turn();
-        let mut result = self.harness.run_message(
-            &model,
-            session,
-            message.clone(),
-            &mut self.approval,
-            &self.ctrlc.cancel,
-            &mut |event| {
-                if matches!(
-                    event,
-                    HarnessEvent::TextDelta { .. }
-                        | HarnessEvent::ToolStarted { .. }
-                        | HarnessEvent::QuestionsPending { .. }
-                        | HarnessEvent::QuestionsAnswered { .. }
-                        | HarnessEvent::TodoUpdated { .. }
-                ) {
-                    output_started = true;
+        let mut emit = |event: &HarnessEvent| {
+            if matches!(
+                event,
+                HarnessEvent::TextDelta { .. }
+                    | HarnessEvent::ToolStarted { .. }
+                    | HarnessEvent::QuestionsPending { .. }
+                    | HarnessEvent::QuestionsAnswered { .. }
+                    | HarnessEvent::TodoUpdated { .. }
+            ) {
+                output_started = true;
+            }
+            window.learn(event);
+            programs.hears(event);
+            if let Some(meter) = meter {
+                meter.hears_harness(event);
+            }
+            if unread.is_some() {
+                return;
+            }
+            if let Err(e) = show(event) {
+                if e.kind() == io::ErrorKind::BrokenPipe {
+                    unread = Some(e);
+                    self.ctrlc.cancel.stop();
                 }
-                window.learn(event);
-                programs.hears(event);
-                if let Some(meter) = meter {
-                    meter.hears_harness(event);
-                }
-                if unread.is_some() {
-                    return;
-                }
-                if let Err(e) = show(event) {
-                    if e.kind() == io::ErrorKind::BrokenPipe {
-                        unread = Some(e);
-                        self.ctrlc.cancel.stop();
-                    }
-                }
-            },
-        );
+            }
+        };
+        let choosing = self.planning == planning::Mode::Optional && planner.is_some();
+        let preparation = planner.map(|(plan, tool)| {
+            plan.prepare(
+                tool, choosing, &self.harness, &model,
+                prompt, self.ctrlc.cancel.flag(), &mut emit,
+            )
+        }).transpose();
+        let mut result = preparation.and_then(|prepared| {
+            let note = prepared.as_ref().map(|(choice, note, steps)| {
+                self.planning_decision = *choice;
+                (note.as_str(), *steps)
+            });
+            self.harness.run_prepared_message(
+                &model,
+                session,
+                message.clone(),
+                &mut self.approval,
+                &self.ctrlc.cancel,
+                &mut emit,
+                &mut |_| Ok(false),
+                note,
+            )
+        });
         if let Err(error) = &result {
-            if !output_started && unread.is_none() && !self.ctrlc.cancel.is_stopped() {
+            // Never retry an opted-in decision or lose its spent steps by
+            // falling through to an unprepared implementation turn.
+            if !choosing && !output_started && unread.is_none() && !self.ctrlc.cancel.is_stopped() {
                 if let Some(note) = self.connection.fallback_to_google_key(error) {
                     if session.back_to(before.end()).is_ok() {
                         let _ = show(&HarnessEvent::Warning { message: note.to_string() });
@@ -997,7 +1112,7 @@ impl PlainRun {
         }
         self.ctrlc.end_turn();
         self.harness.set_standing_note(prev_note);
-        if self.mode == ApprovalMode::Chat {
+        if self.mode == ApprovalMode::Chat && !self.args.no_workers {
             self.harness.register_tool(Box::new(crate::front::helpers::idle_task_tool(
                 &self.args,
                 self.connection.settings.clone(),
@@ -1614,7 +1729,19 @@ pub(crate) fn build_approval_gate(
     mode: ApprovalMode,
     folder: &Path,
     asking: Arc<LocalAsking>,
+    ask: Option<AskPerson>,
+) -> ApprovalGate {
+    approval_for_project(args, plugin_bridge, mode, folder, asking, ask, false)
+}
+
+fn approval_for_project(
+    args: &HarnessCommonArgs,
+    plugin_bridge: Option<Arc<PluginBridge>>,
+    mode: ApprovalMode,
+    folder: &Path,
+    asking: Arc<LocalAsking>,
     mut ask: Option<AskPerson>,
+    sandboxed: bool,
 ) -> ApprovalGate {
     let folder = folder.to_path_buf();
     let (allow, limit) = (args.allow, args.command_limit());
@@ -1636,8 +1763,12 @@ pub(crate) fn build_approval_gate(
     };
 
     let gate = ApprovalGate::with_outcome(policy, move |req: &ApprovalRequest| {
-        if let Some(why) = asking.plan_refuses(req.kind, || eva_approvals::judge_call(&req.tool_name, &req.arguments, &folder)) {
+        if let Some(why) = asking.plan_refuses(&req.tool_name, req.kind, || eva_approvals::judge_call(&req.tool_name, &req.arguments, &folder)) {
             return ApprovalOutcome::RefusedByRule(Some(why.into()));
+        }
+        // The workspace is already confined. Owner bans still run first via with_never.
+        if sandboxed && matches!(allow, Some(AllowArg::Files)) && req.kind == ToolKind::Command && req.tool_name == "run_command" {
+            return ApprovalOutcome::Allow;
         }
         if req.tool_name == CALL_PLUGIN_TOOL {
             if let Some(ref bridge) = plugin_bridge {

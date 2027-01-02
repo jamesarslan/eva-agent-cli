@@ -229,8 +229,9 @@ fn look(wanted: Wanted) -> Result<Engine, String> {
             harness.register_tool(Box::new(super::helpers::WebTool { tool, asking: Arc::clone(&asking) }));
         }
     }
-    // Folder chat always offers helpers; the live per-turn tool replaces this placeholder on each turn.
-    harness.register_tool(Box::new(super::helpers::idle_task_tool(&args, settings.clone(), Arc::clone(&asking))));
+    if !args.no_workers {
+        harness.register_tool(Box::new(super::helpers::idle_task_tool(&args, settings.clone(), Arc::clone(&asking))));
+    }
     protect_eva(true);
     // The mode counts here, and an answer does not wait until it is known who started this program.
     let check = asking.last_check();
@@ -254,7 +255,7 @@ fn look(wanted: Wanted) -> Result<Engine, String> {
 }
 
 /// Fixed note for terminal conversations when `terminal.charts` is on.
-pub(crate) const CHARTS_NOTE: &str = "Put numbers to compare into a Markdown table with one unit per column; the screen draws a chart from it, so do not draw one yourself.";
+pub(crate) const CHARTS_NOTE: &str = "For an inline comparison use a Markdown table with one unit per column so the screen draws a chart from it.";
 
 /// Files and commands that `--allow` lets run without a question.
 pub(crate) fn asking(data: &Path, send: &Sender<TurnEvent>, args: &HarnessCommonArgs) -> Arc<LocalAsking> {

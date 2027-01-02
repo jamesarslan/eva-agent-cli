@@ -11,6 +11,7 @@ members = [
     "crates/eva-files",
     "crates/eva-harness",
     "crates/eva-helpers",
+    "crates/eva-images",
     "crates/eva-judge",
     "crates/eva-kits",
     "crates/eva-mcp",
@@ -26,6 +27,7 @@ members = [
     "crates/eva-tui",
     "crates/eva-turns",
     "crates/eva-video",
+    "crates/eva-visuals",
     "crates/eva-webtools",
     "crates/eva-worklevel",
 ]

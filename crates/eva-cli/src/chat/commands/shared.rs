@@ -291,6 +291,16 @@ fn says(mode: Mode, surface: Surface) -> &'static str {
 const ROUND: [Mode; 4] = [Mode::Strict, Mode::Changes, Mode::Edits, Mode::Smart];
 const NEEDS_BALANCED: &str = "The other modes need the level Balanced. /mode offers to raise it.";
 
+fn named_mode(word: &str) -> Option<Mode> {
+    match word {
+        "ask" | "everything" | "strict" | "ask for everything" => Some(Mode::Strict),
+        "changes" | "ask for changes" => Some(Mode::Changes),
+        "edits" | "accept edits" => Some(Mode::Edits),
+        "smart" | "experienced_engineer" => Some(Mode::Smart),
+        _ => None,
+    }
+}
+
 
 /// How long full access lasts, besides this conversation.
 const LASTS: [(&str, &str); 3] = [("Only in this conversation", ""), ("Always in this folder", "eva starts with it here"), ("Always, in every folder", "eva starts with it")];
@@ -359,20 +369,20 @@ fn raise_for<K: Keys, W: Write>(screen: &mut Screen<K, W>, mode: Mode, data: &st
 
 
 /// What Eva does here without a question, in the words that stand below the input.
-pub(super) fn asks_now(spot: &Spot, data: &std::path::Path) -> String {
+pub(super) fn asks_now(spot: &Spot, _data: &std::path::Path) -> String {
     let now = match &spot.asks {
         Asks::Local(asking) => asking.now().words,
     };
-    if now.is_empty() { mode_now(spot, data).map(|mode| mode.label().to_string()).unwrap_or_default() } else { now }
+    if !now.is_empty() {
+        return now;
+    }
+    match &spot.modes {
+        Modes::Local(asking) => asking.mode().label().into(),
+        _ => String::new(),
+    }
 }
 
-/// The mode that counts here now, or why there is none.
-pub(in crate::chat) fn mode_now(spot: &Spot, _data: &std::path::Path) -> Result<Mode, String> {
-    Ok(match &spot.modes {
-        Modes::None(why) => return Err(why.to_string()),
-        Modes::Local(asking) => asking.mode(),
-    })
-}
+
 
 pub(crate) fn mode<K: Keys, W: Write>(screen: &mut Screen<K, W>, spot: &Spot, wanted: &str) -> io::Result<()> {
     mode_in(screen, spot, wanted, &eva_data_dir())
@@ -391,13 +401,12 @@ fn mode_in<K: Keys, W: Write>(screen: &mut Screen<K, W>, spot: &Spot, wanted: &s
             Asks::Local(asking) => full(screen, spot, asking, more.trim().trim_start_matches("access").trim()),
         };
     }
-    let chosen_here = matches!(spot.modes, Modes::Local(_));
-    if chosen_here {
-        person::known(screen)?;
-    }
-    let now = match mode_now(spot, data) {
-        Ok(now) => now,
-        Err(why) => return screen.say(&why, if matches!(spot.modes, Modes::None(_)) { Paint::dim } else { Paint::bad }),
+    let now = match &spot.modes {
+        Modes::None(why) => return screen.say(why, Paint::dim),
+        Modes::Local(asking) => {
+            person::known(screen)?;
+            asking.mode()
+        }
     };
     let safe = eva_worklevel::current_level(data) < WorkLevel::Balanced;
     let at = ROUND.iter().position(|mode| *mode == now);
@@ -457,14 +466,7 @@ fn mode_in<K: Keys, W: Write>(screen: &mut Screen<K, W>, spot: &Spot, wanted: &s
                     None => screen.say("Allow everything is not offered here.", Paint::dim),
                 };
             }
-            let found = match word.as_str() {
-                "ask" | "everything" | "strict" | "ask for everything" => Some(Mode::Strict),
-                "changes" | "ask for changes" => Some(Mode::Changes),
-                "edits" | "accept edits" => Some(Mode::Edits),
-                "smart" | "experienced_engineer" => Some(Mode::Smart),
-                _ => None,
-            };
-            match found {
+            match named_mode(&word) {
                 Some(mode) => mode,
                 None => return screen.say("Type /mode ask, /mode changes, /mode edits, /mode smart, /mode allow or /mode full. These say what Eva asks you about.", Paint::dim),
             }
@@ -481,7 +483,6 @@ fn mode_in<K: Keys, W: Write>(screen: &mut Screen<K, W>, spot: &Spot, wanted: &s
     // Chat changes the mode and ends its old grants in a single request. A
     // rejected choice must not change the mode shown for the running turn.
     let when = match &spot.modes {
-        Modes::None(_) => "",
         Modes::Local(asking) => {
             asking.set_mode(to);
             if let Some(file) = &spot.session {
@@ -489,6 +490,7 @@ fn mode_in<K: Keys, W: Write>(screen: &mut Screen<K, W>, spot: &Spot, wanted: &s
             }
             ""
         }
+        _ => unreachable!("only a chat or a local conversation uses this menu"),
     };
     let gap = if note.is_empty() { "" } else { " " };
     screen.say(&format!("{}. {}{when}{gap}{note}", to.label(), says(to, spot.surface)), Paint::dim)

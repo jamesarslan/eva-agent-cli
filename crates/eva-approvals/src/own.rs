@@ -668,6 +668,7 @@ const GROUPS: &[(&str, bool, &[&str])] = &[
     ("mcp", true, &[]),
     ("messaging", false, &[]),
     ("models", true, &["list", "menu"]),
+    ("native", true, &["list"]),
     ("packs", true, &["list", "show", "plan"]),
     ("phone", false, &["status"]),
     ("plugins", true, &["list", "catalogue", "tools", "test"]),
@@ -682,6 +683,7 @@ const GROUPS: &[(&str, bool, &[&str])] = &[
     ("shortcut", false, &[]),
     ("stop", false, &[]),
     ("trust", true, &["list", "show"]),
+    ("update", false, &[]),
     ("voice", true, &["measure"]),
 ];
 
@@ -715,7 +717,7 @@ pub(crate) fn eva_only_reads(words: &[Option<&str>]) -> bool {
             | ["settings", "show"]
             | ["doctor", "computers"]
             | ["service" | "serve", "status"]
-            | ["routines" | "sessions" | "models" | "agents" | "project" | "lanes" | "plugins" | "accounts" | "machines" | "packs" | "preset", "list"]
+            | ["routines" | "sessions" | "models" | "agents" | "project" | "lanes" | "plugins" | "accounts" | "machines" | "packs" | "preset" | "native", "list"]
     )
 }
 
@@ -727,6 +729,9 @@ pub(crate) fn changes_eva(words: &[Option<&str>]) -> bool {
     }
     let mut acts = words.iter().filter(|word| word.is_none_or(|word| !word.starts_with('-')));
     let Some(group) = acts.next().copied().flatten() else { return false };
+    if group == "update" {
+        return !has(&["--check", "--json"]);
+    }
     if group == "doctor" {
         return has(&["--fix"]);
     }

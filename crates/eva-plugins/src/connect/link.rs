@@ -137,6 +137,12 @@ fn plain_words(error: McpError, transport: &TransportConfig, app: &str) -> Troub
     })
 }
 
+/// Keep dedicated readers and personal browser permissions on their own path.
+pub fn offers_full_access(service: &str) -> bool {
+    !matches!(service, "github-cli" | "notion-cli" | "slack" | "imap" | my_chrome::SERVICE)
+        && !service.ends_with("-read")
+}
+
 impl<V: Vault> PluginStore<V> {
     /// Save a server and one account for it that no agent may use yet.
     ///
@@ -206,6 +212,9 @@ impl<V: Vault> PluginStore<V> {
     /// What a server gets for a saved private field. For a sign-in that is only the present
     /// token, renewed when it is about to end. Everything that reads a field to send it comes here.
     pub(crate) fn to_send(&self, record: &AccountRecord, slot: &str, saved: String) -> Result<String, Error> {
+        if slot == "grant" && matches!(record.service.as_str(), "gmail-read" | "outlook-read") {
+            return self.inbox_token(record, saved);
+        }
         if slot != sign_in::SLOT {
             return Ok(saved);
         }
@@ -251,11 +260,26 @@ impl<V: Vault> PluginStore<V> {
     /// before changes. A server that the person added, or a private memory, asks about everything.
     /// The person's own Chrome stays closed until they share it.
     pub fn open_connection(&self, account_id: &str) -> Result<App, Error> {
+        self.open_new_connection(account_id, false)
+    }
+
+    /// The caller has just created this account and shown the owner the access choice.
+    /// The browser, provider scopes, tool changes and caller limits still have their own checks.
+    pub fn open_new_connection(&self, account_id: &str, full: bool) -> Result<App, Error> {
+        use crate::access::Rule;
         let account = self.account(account_id)?;
         if account.service == my_chrome::SERVICE {
             return self.app(account_id);
         }
-        if !is_own_service(&account.service) && account.service != "neptune-memory" {
+        if full && offers_full_access(&account.service) {
+            if account.enabled.eva != Some(false) || account.enabled.only_for.is_some()
+                || account.enabled.paused || account.enabled.harnesses.values().any(|&on| on) {
+                return Err(Error::validation("Use Manage access for a saved app."));
+            }
+            self.start_access(account_id, Access {
+                reads: Rule::Allow, changes: Rule::Allow, danger: Rule::Allow, ..Access::default()
+            })?;
+        } else if !is_own_service(&account.service) && account.service != "neptune-memory" {
             self.start_access(account_id, Access::reading())?;
         }
         self.share_connection(account_id, None)?;
