@@ -23,6 +23,7 @@ pub(crate) fn changes_eva(command: &Command, new_here: bool) -> bool {
         Command::Chatgpt { action } => matches!(action, Some(ChatgptAction::SignIn { .. } | ChatgptAction::SignOut { .. })),
         Command::Lanes { action } => !matches!(action, None | Some(LanesAction::List { .. } | LanesAction::Default { id: None, clear: false })),
         Command::Mcp { action } => matches!(action, McpAction::Add(_) | McpAction::Remove { .. }),
+        Command::Native { action } => !matches!(action, None | Some(crate::native_cmd::Action::List)),
         Command::Judge(args) => args.action.as_ref().is_some_and(crate::judge_cmd::JudgeAction::changes),
         Command::Trust(args) => args.action.as_ref().is_some_and(crate::trust_cmd::TrustAction::changes),
         // These say no themselves, in words of their own.
@@ -30,9 +31,10 @@ pub(crate) fn changes_eva(command: &Command, new_here: bool) -> bool {
         Command::Forget(_) => false,
         // The service answers for these.
         // It adds a key that lets another computer in.
+        Command::Update(_) => false,
         Command::Stop { .. } => true,
         Command::Sessions { clean, .. } => *clean,
-        Command::Sculta { .. } | Command::Import { .. } | Command::Kits { .. } | Command::History(_) | Command::Endpoints { .. } | Command::Run(_) | Command::Chat { .. } | Command::Resume { .. } | Command::Update(_) | Command::Usage(_) | Command::Version => false,
+        Command::Sculta { .. } | Command::Import { .. } | Command::Kits { .. } | Command::History(_) | Command::Endpoints { .. } | Command::Run(_) | Command::Chat { .. } | Command::Resume { .. } | Command::Usage(_) | Command::Version => false,
     }
 }
 

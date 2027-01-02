@@ -1,5 +1,6 @@
 //! `eva run`: one task, for a person at a terminal or for a script.
 
+use super::behavior::{Evidence, Probe};
 use super::check::{Check, CheckArgs, Round};
 use super::progress::{Progress, View};
 use super::{check_args, never, ApprovalMode, HarnessCommonArgs, PlainRun, EXIT_AUTH_ERROR, NON_INTERACTIVE_GUIDANCE};
@@ -64,6 +65,26 @@ pub(crate) struct RunArgs {
     #[arg(long)]
     background: bool,
 
+    /// Ask the preset's worker to inspect the folder before the primary starts. One read-only plan, no further helpers.
+    #[arg(long, requires = "preset", conflicts_with_all = ["no_workers", "background"])]
+    plan_first: bool,
+
+    /// Ask the primary to choose solo work or one read-only plan before it can edit. Uses one step for the decision.
+    #[arg(long, requires = "preset", conflicts_with_all = ["plan_first", "no_workers", "background", "session", "continue_session"])]
+    auto_plan: bool,
+
+    /// Allow offline commands without prompting in a disposable project (requires --allow files). Confines --check too. Needs macOS sandbox-exec or Linux Bubblewrap.
+    #[arg(long, requires = "allow", conflicts_with_all = ["background", "yolo", "add_dirs", "session", "continue_session", "plugins", "all_plugins", "allow_tools", "kits"])]
+    sandbox_commands: bool,
+
+    /// Have this lane write an independent test before edits. Run it offline on disposable copies before and after the change.
+    #[arg(long, value_name = "LANE", requires = "sandbox_commands", conflicts_with = "no_workers")]
+    verify_with: Option<String>,
+
+    /// Also send this project text file to the test writer. Repeat for more files.
+    #[arg(long, value_name = "PATH", requires = "verify_with")]
+    verify_spec: Vec<String>,
+
     #[command(flatten)]
     check: CheckArgs,
 
@@ -80,6 +101,11 @@ struct Report {
     stop_reason: String,
     steps: usize,
     tool_calls: usize,
+    helpers_started: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    planning_decision: Option<super::planning::Choice>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    verification: Option<Evidence>,
     usage: Used,
     /// Steps that were not allowed.
     refused: Vec<String>,
@@ -113,18 +139,26 @@ struct Used {
     /// The part of `tokens_in` that the service had kept from an earlier request.
     tokens_cached: u64,
     tokens_out: u64,
+    /// Sum only when every reply, including the planner, reported a price.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reported_cost_usd: Option<f64>,
 }
 
 /// A line of `--output-format stream-json`: the sums so far, for a run that is stopped hard later.
 #[derive(Serialize)]
 struct UsageLine<'a> {
     r#type: &'static str,
+    /// Individual prices remain useful when only some lanes report them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_cost_usd: Option<f64>,
     #[serde(flatten)]
     usage: &'a Used,
 }
 
 impl Used {
-    fn add(&mut self, usage: Option<&Usage>) {
+    fn add(&mut self, usage: Option<&Usage>, price: Option<f64>) {
+        let previous = if self.requests == 0 { Some(0.0) } else { self.reported_cost_usd };
+        self.reported_cost_usd = previous.zip(price).map(|(a, b)| a + b).filter(|v| v.is_finite());
         self.requests += 1;
         if let Some(usage) = usage {
             self.tokens_in += usage.prompt_tokens;
@@ -271,6 +305,12 @@ fn should_print_run_footer(
 /// preserved faithfully by `eva-d` Work. Fails clearly before doing any work rather than silently
 /// dropping flags, limits, prompts, workspace additions, or permission overrides.
 pub(super) fn check_background_args(args: &RunArgs) -> Result<(), String> {
+    if args.sandbox_commands {
+        return Err("The command sandbox is only available in foreground runs.".into());
+    }
+    if args.plan_first || args.auto_plan {
+        return Err("Planning needs a foreground run.".into());
+    }
     if args.check.is_configured() {
         return Err("`--check` cannot be used with `--background`.".into());
     }
@@ -318,7 +358,20 @@ fn run_in_background(_args: &RunArgs, _format: OutputFormat) -> io::Result<ExitC
 /// Do the task and fill in the report. The inner error is one for the person or script, the outer
 /// one means that nobody reads the output any more.
 fn work(args: &RunArgs, view: View, report: &mut Report, moved_to_background: &mut bool) -> io::Result<Result<u8, Failure>> {
-    let common = &args.common;
+    let mut scoped;
+    let common = if args.sandbox_commands {
+        if !matches!(args.common.allow, Some(super::AllowArg::Files)) {
+            return Ok(Err(Failure::new(EXIT_BAD_ARGUMENTS, "Use --sandbox-commands with --allow files and a disposable project folder.")));
+        }
+        scoped = args.common.clone();
+        scoped.sandbox_commands = true;
+        scoped.no_plugins = true;
+        scoped.no_web = true;
+        scoped.no_kits = true;
+        &scoped
+    } else {
+        &args.common
+    };
     let check = match args.check.check(common.command_limit()) {
         Ok(check) => check,
         Err(failure) => return Ok(Err(failure)),
@@ -327,6 +380,12 @@ fn work(args: &RunArgs, view: View, report: &mut Report, moved_to_background: &m
     if let Err(message) = check_args(common) {
         return Ok(Err(Failure::new(EXIT_BAD_ARGUMENTS, message)));
     }
+    if args.plan_first && common.max_steps < 3 {
+        return Ok(Err(Failure::new(EXIT_BAD_ARGUMENTS, "`--plan-first` needs at least 3 steps.")));
+    }
+    if args.auto_plan && common.max_steps < 4 {
+        return Ok(Err(Failure::new(EXIT_BAD_ARGUMENTS, "`--auto-plan` needs at least 4 steps.")));
+    }
     // Holds a piped file until the run is over.
     let mut pasted = Pasted::new();
     let (task, files) = match asked(args, &mut pasted) {
@@ -334,6 +393,9 @@ fn work(args: &RunArgs, view: View, report: &mut Report, moved_to_background: &m
         Err(message) => return Ok(Err(Failure::new(EXIT_BAD_ARGUMENTS, message))),
     };
     if let Some(chosen) = crate::front::programs::resolve_run_target(&crate::eva_data_dir(), common) {
+        if args.sandbox_commands || args.plan_first || args.auto_plan {
+            return Ok(Err(Failure::new(EXIT_BAD_ARGUMENTS, "Choose an Eva Native model for sandboxed commands or planning.")));
+        }
         let folder = crate::harness_cmd::resolve_workspace(common.workspace.as_deref())
             .map(|w| w.root().to_path_buf())
             .map_err(Failure::from)
@@ -379,10 +441,11 @@ fn work(args: &RunArgs, view: View, report: &mut Report, moved_to_background: &m
     let counter = Arc::clone(&used);
     let count = Arc::new(move |usage: Option<&Usage>, _| {
         let mut sums = counter.lock().unwrap_or_else(|e| e.into_inner());
-        sums.add(usage);
+        let last_cost_usd = eva_harness::reported_cost();
+        sums.add(usage, last_cost_usd);
         if view == View::Events {
             // Printed before the lock is given back, so the sums only grow from line to line.
-            if let Ok(line) = serde_json::to_string(&UsageLine { r#type: "usage", usage: &sums }) {
+            if let Ok(line) = serde_json::to_string(&UsageLine { r#type: "usage", last_cost_usd, usage: &sums }) {
                 let _ = out_line(&line);
             }
         }
@@ -390,6 +453,13 @@ fn work(args: &RunArgs, view: View, report: &mut Report, moved_to_background: &m
     let mut run = match PlainRun::start(common, ApprovalMode::Run, view, Some(count)) {
         Ok(run) => run,
         Err(failure) => return Ok(Err(failure)),
+    };
+    run.planning = if args.auto_plan {
+        super::planning::Mode::Optional
+    } else if args.plan_first {
+        super::planning::Mode::First
+    } else {
+        super::planning::Mode::Off
     };
     let refusals = Arc::new(Mutex::new(Refusals::default()));
     run.approval = noting_refusals(run.approval, Arc::clone(&refusals), never(&run.folder));
@@ -402,8 +472,27 @@ fn work(args: &RunArgs, view: View, report: &mut Report, moved_to_background: &m
         Some(Ok(shown)) => Progress::drawn(shown),
         Some(Err(_)) | None => Progress::new(view, common.show_thinking),
     };
+    let probe = if let Some(lane) = &args.verify_with {
+        let _ = view.note(&format!("Writing an independent test with {lane} before editing."));
+        let mut evidence = Evidence { lane: lane.clone(), ..Evidence::default() };
+        run.ctrlc.begin_turn();
+        let prepared = Probe::prepare(&run, lane, &task, &args.verify_spec, &mut evidence);
+        run.ctrlc.end_turn();
+        report.usage = used.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if run.ctrlc.cancel.is_stopped() {
+            return Ok(Err(Failure::new(EXIT_STOPPED, "Verification stopped.")));
+        }
+        let probe = match prepared {
+            Ok(probe) => probe,
+            Err(error) => return Ok(Err(error)),
+        };
+        report.verification = Some(evidence);
+        probe
+    } else {
+        None
+    };
     let started_new = run.saved.current().is_none();
-    let result = turns(&mut run, (task, files), check.as_ref(), progress, view, &refusals, report);
+    let result = turns(&mut run, (task, files), check.as_ref(), probe.as_ref(), progress, view, &refusals, report);
     if let Some(session) = run.saved.current() {
         let has_user_msg = session
             .messages()
@@ -427,6 +516,8 @@ fn work(args: &RunArgs, view: View, report: &mut Report, moved_to_background: &m
         report.resume = Some(format!("eva resume {short}"));
         report.session = Some(short);
     }
+    report.helpers_started = run.helpers.started_count();
+    report.planning_decision = run.planning_decision;
     report.usage = used.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let recorded = std::mem::take(&mut *refusals.lock().unwrap_or_else(|e| e.into_inner()));
     (report.refused, report.refusal_reasons) = (recorded.steps, recorded.reasons);
@@ -447,6 +538,7 @@ fn turns(
     run: &mut PlainRun,
     (task, mut files): (String, Vec<Attached>),
     check: Option<&Check<'_>>,
+    probe: Option<&Probe>,
     mut progress: Progress,
     view: View,
     refusals: &Arc<Mutex<Refusals>>,
@@ -479,14 +571,41 @@ fn turns(
         };
         report.steps += turn.steps;
         let finished = turn.stop_reason == StopReason::Completed && !answer_alone(&turn.answer).is_empty();
-        let (Some(check), Some(rounds), true) = (check, report.checks.as_mut(), finished) else {
+        if !finished || turn.declined {
             return Ok(Ok(turn));
-        };
+        }
         // Ctrl-C can arrive too late to stop the turn. It still means that nothing more should start.
         if run.ctrlc.cancel.is_stopped() {
             turn.stop_reason = StopReason::Cancelled;
             return Ok(Ok(turn));
         }
+        if let (Some(probe), Some(evidence)) = (probe, report.verification.as_mut()) {
+            watched(progress.note("Checking behavior in a fresh offline copy."))?;
+            run.ctrlc.begin_turn();
+            let measured = probe.check(run, evidence, check.is_some());
+            run.ctrlc.end_turn();
+            if run.ctrlc.cancel.is_stopped() {
+                turn.stop_reason = StopReason::Cancelled;
+                return Ok(Ok(turn));
+            }
+            if let Err(failure) = measured {
+                report.answer = answer_alone(&turn.answer);
+                return Ok(Err(failure));
+            }
+            // One opportunity to investigate, using only the unused work steps.
+            // When the owner supplied a check, its own repair loop takes priority.
+            let left = run.args.max_steps.saturating_sub(report.steps);
+            if check.is_none() && evidence.mismatch() && evidence.after.len() == 1 && left >= 2 {
+                watched(progress.note("Independent test found a mismatch. Checking it once."))?;
+                watched(progress.show_held())?;
+                run.harness.limit_remaining_steps(left.min(8));
+                prompt = evidence.feedback();
+                continue;
+            }
+        }
+        let (Some(check), Some(rounds)) = (check, report.checks.as_mut()) else {
+            return Ok(Ok(turn));
+        };
         watched(progress.note(&check.starting(rounds.len() + 1)))?;
         let round = match run.check(check) {
             Ok(Some(round)) => round,
@@ -546,6 +665,18 @@ fn outcome(turn: TurnResult, view: View, report: &mut Report) -> Result<u8, Fail
             aside(summary);
         }
     }
+    let mismatch = report.verification.as_ref().is_some_and(|evidence| {
+        let mut summary = format!("Independent test {} — {}", evidence.test, evidence.detail);
+        if evidence.mismatch() && report.checks.is_some() {
+            summary.push_str(" Your --check command decides the exit code.");
+        }
+        if view == View::Events {
+            let _ = view.note(&summary);
+        } else {
+            aside(summary);
+        }
+        evidence.mismatch()
+    });
     Ok(match report.checks.as_ref().map(|rounds| rounds.last()) {
         Some(Some(round)) if round.passed => 0,
         Some(round) => {
@@ -554,6 +685,7 @@ fn outcome(turn: TurnResult, view: View, report: &mut Report) -> Result<u8, Fail
             }
             EXIT_CHECK_FAILED
         }
+        None if mismatch => EXIT_CHECK_FAILED,
         None if report.refused.is_empty() => 0,
         None => {
             report.error = refusal_summary(report);
@@ -771,6 +903,8 @@ fn piped(pipe: &mut dyn Read, pasted: &mut Pasted) -> Result<Piped, String> {
 #[cfg(test)]
 pub(super) fn filled_report() -> serde_json::Value {
     let report = Report {
+        verification: Some(Evidence::default()),
+        planning_decision: Some(super::planning::Choice::Plan),
         session: Some("a3be".into()),
         resume: Some("eva resume a3be".into()),
         checks: Some(vec![Round::ended(true)]),
@@ -785,6 +919,18 @@ pub(super) fn filled_report() -> serde_json::Value {
 mod tests {
     use super::*;
     use eva_harness::{ApprovalPolicy, ApprovalRequest, ToolKind};
+
+    #[test]
+    fn a_missing_price_keeps_a_partial_cost_out_of_the_total() {
+        let mut used = Used::default();
+        for cost in [0.25, 0.125] {
+            used.add(None, Some(cost));
+        }
+        assert_eq!(used.reported_cost_usd, Some(0.375));
+        used.add(None, None);
+        used.add(None, Some(0.25));
+        assert!(serde_json::to_value(used).unwrap().get("reported_cost_usd").is_none());
+    }
 
     #[test]
     fn a_pipe_brings_a_text_or_a_file() {

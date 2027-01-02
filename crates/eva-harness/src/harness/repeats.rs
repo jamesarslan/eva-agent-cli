@@ -138,6 +138,23 @@ impl<'a> Visible<'a> {
         })
     }
 
+    /// Two writes can share a timestamp. Check a narrower read against the
+    /// actual lines in the earlier result, without opening the file again.
+    fn held_lines(&self, index: usize, offset: usize, text: &str) -> bool {
+        let Some(Message::Tool { content, .. }) = self.session.get(index) else { return false };
+        fn lines(result: &str) -> Option<(&str, &str)> {
+            if is_made_from_a_file(result) {
+                return None;
+            }
+            let (body, footer) = result.rsplit_once("\n[eva: lines ")?;
+            let (_, total) = footer.lines().next()?.strip_suffix(']')?.split_once(" of ")?;
+            total.parse::<usize>().ok()?;
+            Some((body, total))
+        }
+        let (Some((before, old_total)), Some((now, total))) = (lines(content), lines(text)) else { return false };
+        old_total == total && before.split('\n').skip(offset).take(now.split('\n').count()).eq(now.split('\n'))
+    }
+
     /// The message with the calls of the running step.
     fn running_calls(&self) -> Option<usize> {
         self.session[..self.step_start].iter().rposition(|message| matches!(message, Message::Assistant { .. }))
@@ -154,6 +171,10 @@ impl<'a> Visible<'a> {
 pub(super) struct Repeats {
     /// Raised by every step that may have changed a file.
     write_epoch: u64,
+    /// The launch itself completes synchronously. Its job continues outside this turn.
+    handed_off: bool,
+    /// Trying a new spelling of a blocked path is not a new source of files.
+    failed_deliveries: u8,
     reads: HashMap<ReadKey, ReadRecord>,
     queries: HashMap<CallKey, QueryRecord>,
     /// Reads that were answered with "You already have …". The next one like it runs.
@@ -169,6 +190,26 @@ pub(super) struct Repeats {
 }
 
 impl Repeats {
+    /// Hiding the tool also prevents additional calls in the same response.
+    pub(super) fn pause_reason(&self, tool: &str) -> Option<&'static str> {
+        match tool {
+            "start_workbench_run" if self.handed_off =>
+                Some("A job already started for this request. Use check_runs for its actual state and files. Wait for the owner's next message before starting another job."),
+            "send_file" if self.failed_deliveries >= 3 =>
+                Some("File delivery paused after three failures. Stop guessing paths. Check the job's outputs or ask the owner to attach the missing file."),
+            _ => None,
+        }
+    }
+
+    pub(super) fn note_delivery(&mut self, tool: &str, failed: bool) {
+        match (tool, failed) {
+            ("start_workbench_run", false) => self.handed_off = true,
+            ("send_file", true) => self.failed_deliveries = self.failed_deliveries.saturating_add(1),
+            ("send_file" | "write_file" | "edit_file", false) => self.failed_deliveries = 0,
+            _ => {}
+        }
+    }
+
     /// Something other than a read ran, so files may have changed.
     pub(super) fn files_may_have_changed(&mut self) {
         self.write_epoch = self.write_epoch.saturating_add(1);
@@ -186,7 +227,9 @@ impl Repeats {
     /// The last time the model wrote this file, when that was the text it reads now. It writes a
     /// notebook as JSON, and reads its cells.
     fn as_written(&self, path: &Path, now: &FileFingerprint, output: &str) -> Option<&WrittenRecord> {
-        self.written_files.get(path).filter(|file| file.fingerprint == *now && !is_made_from_a_file(output))
+        // After a large write there is no content hash. Show the first read
+        // so later reads can be checked against its text.
+        self.written_files.get(path).filter(|file| now.small_hash.is_some() && file.fingerprint == *now && !is_made_from_a_file(output))
     }
 
     /// Where the model still has the lines that `key` asks for, and since which step.
@@ -200,7 +243,11 @@ impl Repeats {
         }
         let holds = |outer: &LineRange| outer.0 <= range.0 && range.1 <= outer.1;
         let mut reads = self.reads.iter().filter(|((file, shown, numbers), read)| {
-            let has_the_lines = || if shown == range { visible.was(read.shown_at, output) } else { !read.cut && holds(shown) };
+            let has_the_lines = || if shown == range {
+                visible.was(read.shown_at, output)
+            } else {
+                !read.cut && holds(shown) && visible.held_lines(read.shown_at, range.0 - shown.0, output)
+            };
             file == path && numbers == numbered && read.fingerprint == *now && has_the_lines()
         });
         reads.find(|(_, read)| visible.is_whole(read.shown_at)).map(|(_, read)| (read.shown_at, read.last_shown_step))
@@ -539,6 +586,42 @@ fn write_exact_canonical_json(value: &Value, out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_narrower_read_checks_the_lines_even_when_file_metadata_matches() {
+        let messages = [Message::tool_result("first", "read_file", "a\nb\n\nc\n[eva: lines 8-11 of 20]\n", false)];
+        let visible = Visible { request: &messages, session: &messages, step_start: 1 };
+        let key = (PathBuf::from("a.txt"), (9, 10), false);
+        let fingerprint = FileFingerprint { len: 90_000, modified: None, changed: None, small_hash: None };
+        let mut turn = Repeats::default();
+        turn.reads.insert((key.0.clone(), (8, 11), false), ReadRecord {
+            cut: false, last_shown_step: 1, shown_at: 0, fingerprint: fingerprint.clone(), repeat_count: 1,
+        });
+        let held = |text| turn.has_already(&key, &fingerprint, text, &visible).is_some();
+        assert!(held("b\n\n[eva: lines 9-10 of 20]\n"));
+        assert!(!held("B\n\n[eva: lines 9-10 of 20]\n"));
+        assert!(!held("b\n\n[eva: lines 9-10 of 21]\n"));
+        assert!(!held("b\n[eva: lines 9-9 of 20; truncated]\n"));
+        assert!(!held("a\nb\n[eva: lines 9-10 of 20]\n"));
+    }
+
+    #[test]
+    fn a_handoff_and_repeated_file_failures_pause_only_the_relevant_actions() {
+        let mut turn = super::Repeats::default();
+        turn.note_delivery("start_workbench_run", true);
+        assert!(turn.pause_reason("start_workbench_run").is_none());
+        turn.note_delivery("start_workbench_run", false);
+        assert!(turn.pause_reason("start_workbench_run").unwrap().contains("check_runs"));
+        for _ in 0..3 {
+            turn.note_delivery("send_file", true);
+            turn.note_delivery("list_dir", false);
+        }
+        assert!(turn.pause_reason("send_file").is_some());
+        assert!(turn.pause_reason("check_runs").is_none());
+        turn.note_delivery("write_file", false);
+        assert!(turn.pause_reason("send_file").is_none());
+        assert!(super::Repeats::default().pause_reason("start_workbench_run").is_none());
+    }
 
     #[test]
     fn only_a_command_that_ran_may_have_changed_files() {

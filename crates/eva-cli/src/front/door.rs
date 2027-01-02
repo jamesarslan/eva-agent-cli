@@ -35,11 +35,14 @@ pub(crate) const HELP_OPTIONS: &[(&str, &str)] = &[
     ("-c, --continue", "Go on with the last chat of this folder"),
     ("-r, --resume [WORDS]", "Choose an earlier chat, or search by words (with -p: session ID)"),
     ("-m, --model <MODEL>", "Use this model"),
+    ("--preset <NAME>", "Use a Native model preset (eva native list)"),
+    ("--no-workers", "Work alone, even for swarm requests"),
     ("-p, --print", "Do one task without a screen (takes --json)"),
-    ("--yolo", "Full access: Eva asks nothing [aliases: --dangerously-skip-permissions, --bypass]"),
+    ("--ask <WHEN>", "Choose when Eva asks (smart, edits, changes, everything)"),
+    ("--yolo", "Full access for this start [aliases: --dangerously-skip-permissions, --bypass]"),
     ("--thinking, --effort <LEVEL>", "How hard the model thinks"),
     ("--add-dir <FOLDER>", "Open another folder too (may be repeated)"),
-    ("--allow <files|all>", "Skip approval prompts for files or everything"),
+    ("--allow <files|all>", "Override --ask for file edits (Balanced) or edits and commands (Turbo)"),
     ("--system-prompt <TEXT>", "Your own instructions in place of Eva's"),
     ("--append-system-prompt <TEXT>", "Your own instructions behind Eva's"),
     ("--max-steps, --max-turns <N>", "Maximum number of model steps in one turn"),
@@ -54,7 +57,9 @@ pub(crate) const HELP_OPTIONS: &[(&str, &str)] = &[
 
 /// An option in front of a message, with the names that people know from other programs. The second
 /// name is the one that `eva run` has.
-const OPTIONS: [(&str, &str, Takes); 17] = [
+const OPTIONS: [(&str, &str, Takes); 20] = [
+    ("--preset", "--preset", Takes::Word),
+    ("--no-workers", "--no-workers", Takes::Nothing),
     ("--yolo", "--yolo", Takes::Nothing),
     ("--dangerously-skip-permissions", "--yolo", Takes::Nothing),
     ("--bypass", "--yolo", Takes::Nothing),
@@ -71,6 +76,7 @@ const OPTIONS: [(&str, &str, Takes); 17] = [
     ("--file", "--file", Takes::ForRun),
     ("--output-format", "--output-format", Takes::ForRun),
     ("--check", "--check", Takes::ForRun),
+    ("--ask", "--ask", Takes::Word),
     ("--allow", "--allow", Takes::Word),
 ];
 
@@ -188,6 +194,9 @@ fn front(args: &[String]) -> Door {
         Which::Choose(find) => *find = words.unwrap_or_default(),
         _ => asked.first = words,
     }
+    if asked.options.iter().any(|option| option == "--preset") && (asked.model.is_some() || asked.which != Which::New) {
+        return Door::No("Use --preset for a new conversation without --model.".into());
+    }
     Door::Front(asked)
 }
 
@@ -302,6 +311,9 @@ mod tests {
             Door::Front(asked) => asked,
             other => panic!("{typed:?} is {other:?}"),
         };
+        assert_eq!(front(&["--preset=coding", "--no-workers"]).options, ["--preset", "coding", "--no-workers"]);
+        assert!(matches!(open(&["--preset", "coding", "-m", "other"]), Door::No(_)));
+        assert!(matches!(open(&["--preset", "coding", "-c"]), Door::No(_)));
         for word in ["--yolo", "--dangerously-skip-permissions", "--bypass"] {
             assert_eq!(front(&[word]).options, ["--yolo"]);
             assert_eq!(front(&["repair the sum", word]), front(&[word, "repair", "the", "sum"]));
@@ -322,6 +334,24 @@ mod tests {
         assert_eq!(front(&["-p", "what", "does", "--stop", "do"]).first.as_deref(), Some("what does --stop do"));
         assert!(matches!(open(&["--effort"]), Door::No(_)) && matches!(open(&["--yolo=1"]), Door::Command));
         assert!(matches!(open(&["setings", "--yolo"]), Door::No(why) if why.contains("eva settings")));
+    }
+
+    #[test]
+    fn permission_choices_reach_both_shortcuts_and_stop_at_the_message_separator() {
+        use clap::Parser;
+        for mode in ["smart", "edits", "changes", "everything"] {
+            let Door::Front(asked) = open(&["--ask", mode, "check this"]) else { panic!() };
+            assert_eq!(open(&["check this", &format!("--ask={mode}")]), Door::Front(asked.clone()));
+            assert!(crate::chat::ChatArgs::typed(&asked.options).unwrap().common.ask.is_some());
+            assert_eq!(to_run(&asked).unwrap(), ["eva", "run", "--ask", mode, "--", "check this"]);
+        }
+        for extra in ["--yolo", "--bypass", "--dangerously-skip-permissions", "--ask=smart"] {
+            let Door::Front(asked) = open(&["--ask=everything", extra, "check this"]) else { panic!() };
+            assert!(crate::chat::ChatArgs::typed(&asked.options).is_err());
+            assert!(crate::Cli::try_parse_from(to_run(&asked).unwrap()).is_err());
+        }
+        assert!(matches!(open(&["--ask"]), Door::No(_)));
+        assert_eq!(open(&["--", "explain", "--ask", "smart"]), says("explain --ask smart"));
     }
 
     #[test]

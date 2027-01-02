@@ -19,6 +19,7 @@ mod harness_cmd;
 mod history_cmd;
 mod import_cmd;
 mod judge_cmd;
+mod native_cmd;
 mod kits_cmd;
 mod lanes_cmd;
 mod login;
@@ -94,6 +95,10 @@ const COMMAND_GROUPS: &[HelpCommandGroup] = &[
             HelpCommandEntry {
                 name: "level",
                 summary: "Show or change how much Eva may do on this computer without asking",
+            },
+            HelpCommandEntry {
+                name: "native",
+                summary: "Save and choose primary and worker models for Eva Native",
             },
             HelpCommandEntry {
                 name: "judge",
@@ -175,7 +180,7 @@ const COMMAND_GROUPS: &[HelpCommandGroup] = &[
             },
             HelpCommandEntry {
                 name: "update",
-                summary: "Check installed version, install mode, and safe upgrade instructions",
+                summary: "Update Eva or show upgrade steps. Use --check to only check",
             },
             HelpCommandEntry {
                 name: "forget",
@@ -202,7 +207,10 @@ Start:
   eva -r             Choose an earlier chat
   eva -p \"TASK\"      Do it without a screen
   eva -m MODEL       Use this model
-  eva --yolo         Full access: Eva asks nothing
+  eva --preset NAME  Use a Native model preset
+  eva --no-workers   Work alone
+  eva --ask WHEN     Choose when Eva asks (smart, edits, changes, everything)
+  eva --yolo         Full access for this start
   eva --add-dir DIR  Open another folder too
 
 Chat (start here):
@@ -212,6 +220,7 @@ Chat (start here):
   stop        End a conversation working in the background
   doctor      Run health checks on this computer
   level       Show or change how much Eva may do on this computer without asking
+  native      Save and choose primary and worker models for Eva Native
   judge       Show or choose the judge, a small second model for commands in Smart
   trust       Show or say whether you trust a folder and the programs it brings
 
@@ -233,7 +242,7 @@ Build (tune and manage):
   lanes       List, add, enable, disable, reorder, or remove models
   settings    Show, set, or unset Eva's model and provider settings
   endpoints   Find running model servers on this computer, or check one address
-  update      Check installed version, install mode, and safe upgrade instructions
+  update      Update Eva or show upgrade steps. Use --check to only check
   forget      Delete all chats, settings and saved keys of Eva on this computer
   version     Print the version of eva
   help        Print this message or the help of the given subcommand(s)
@@ -276,6 +285,12 @@ enum Command {
 
     /// Show or change how much Eva may do on this computer without asking (safe, balanced, turbo).
     Level(level_cmd::LevelArgs),
+
+    /// Choose main and worker models for Eva Native on this computer.
+    Native {
+        #[command(subcommand)]
+        action: Option<native_cmd::Action>,
+    },
 
     /// Show or choose the judge, a small second model that looks at commands in Smart.
     Judge(judge_cmd::JudgeArgs),
@@ -436,7 +451,7 @@ enum Command {
 
 
 
-    /// Check installed version, install mode, and safe upgrade instructions.
+    /// Update Eva or show upgrade steps. Use --check to only check.
     Update(update_cmd::UpdateArgs),
     /// Delete all chats, settings and saved keys of Eva on this computer.
     Forget(forget_cmd::ForgetArgs),
@@ -654,6 +669,7 @@ fn run_main() -> io::Result<ExitCode> {
     }
     // Before anything is started: no agent, command, editor or Git filter inherits them.
     eva_router::take_own_keys(google_key_variables(&base::resolve_eva_home()));
+    eva_router::take_own_keys(eva_webtools::KITESURF_KEYS);
     let cli = match front::door(&raw_args, || front::known(&Cli::command())) {
         front::Door::Command => parse(&raw_args),
         front::Door::No(why) => return emit_error(&why, false, 2),
@@ -702,7 +718,8 @@ fn run_main() -> io::Result<ExitCode> {
     }
     // This one is asked by another Eva, who reads its own refusal.
     let says_no_itself = false;
-    if !says_no_itself && changes::changes_eva(&cli.command, false) && asking_off::an_agent_asks() {
+    let update_report = cli.json && matches!(cli.command, Command::Update(_));
+    if !says_no_itself && !update_report && changes::changes_eva(&cli.command, false) && asking_off::an_agent_asks() {
         // Asked last, because it reads the data folder.
         let new_here = false;
         if changes::changes_eva(&cli.command, new_here) {
@@ -721,6 +738,7 @@ fn run_main() -> io::Result<ExitCode> {
             run_doctor(&ids, active, repair, cli.json, &style)
         }
         Command::Trust(args) => trust_cmd::run_trust(args, cli.json),
+        Command::Native { action } => native_cmd::run(action, cli.json),
         Command::Judge(args) => judge_cmd::run_judge(args, cli.json),
         Command::Level(args) => level_cmd::run_level(args, cli.json, &style),
         Command::Import { action } => import_cmd::run_import(action, cli.json, &style),
@@ -1098,6 +1116,8 @@ pub(crate) struct ConfiguredLane {
 /// Where a configured lane answers. Empty fields are not set.
 #[derive(Clone, Default)]
 pub(crate) struct LaneReach {
+    /// Restrictions from the original [[lanes]] entry, if any.
+    pub(crate) policy: Option<lanes_cmd::LanePolicy>,
     /// An older daemon endpoint can be named in the terminal, never tried by default.
     pub(crate) legacy_local: bool,
     pub(crate) base_url: String,
@@ -1368,6 +1388,7 @@ fn read_configured_lanes(
                         kind,
                         key_spec,
                         reach: LaneReach {
+                            policy: Some(entry.lane_policy()),
                             legacy_local: false,
                             base_url: entry.base_url.trim().to_string(),
                             model: entry.model.trim().to_string(),

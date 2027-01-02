@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use crate::mcp_cmd::tool_def;
 
 enum Reader {
+    Inbox(eva_plugins::inbox::Inbox),
     GitHub(github::Repository),
     Notion(notion::Page),
 }
@@ -18,6 +19,7 @@ impl McpServerHandler for Reader {
     fn server_info(&self) -> ServerInfo {
         ServerInfo {
             name: match self {
+                Self::Inbox(_) => "mail-inbox",
                 Self::GitHub(_) => "github-cli",
                 Self::Notion(_) => "notion-cli",
             }
@@ -32,6 +34,10 @@ impl McpServerHandler for Reader {
 
     fn list_tools(&self) -> BoxFuture<'_, Result<Vec<McpToolDef>, McpServerError>> {
         let definitions=match self {
+            Self::Inbox(inbox) => inbox.verify().map(|_|vec![
+                ("check_mail_access", "Verify inbox access. Reads no messages. Use this alone for questions about whether mail is connected."),
+                ("list_recent_mail", "List up to ten recent inbox messages with short previews. Coverage is limited. Never infer there is no other mail."),
+            ]),
             Self::GitHub(repository)=>repository.verify().map(|_|vec![
                 (github::SUMMARY, "Get the saved GitHub repository’s visibility, default branch, archived status and last push date."),
                 (github::RELEASES, "Check GitHub updates. List published releases among the five most recently created releases in the saved repository."),
@@ -72,6 +78,7 @@ impl McpServerHandler for Reader {
         arguments: Value,
     ) -> BoxFuture<'_, Result<ServerToolResult, McpServerError>> {
         let read = match self {
+            Self::Inbox(inbox) => inbox.read(&name, &arguments),
             Self::GitHub(repository) => repository.read(&name, &arguments),
             Self::Notion(page) => page.read(&name, &arguments),
         };
@@ -81,6 +88,12 @@ impl McpServerHandler for Reader {
         };
         Box::pin(std::future::ready(Ok(result)))
     }
+}
+
+pub(crate) fn inbox(provider: &str) -> io::Result<ExitCode> {
+    let user = std::env::var("EVA_INBOX_USER").unwrap_or_default();
+    let secret = std::env::var("EVA_INBOX_SECRET").unwrap_or_default();
+    serve(Reader::Inbox(eva_plugins::inbox::Inbox::new(provider, user, secret).map_err(io::Error::other)?))
 }
 
 pub(crate) fn github() -> io::Result<ExitCode> {

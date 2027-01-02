@@ -321,6 +321,7 @@ pub struct Harness {
     config: HarnessConfig,
     max_declines: Option<usize>,
     max_tool_calls: Option<usize>,
+    final_report: Option<wrap_up::FinalReport>,
     question_gate: Option<Arc<dyn QuestionGate>>,
     todo_enabled: bool,
     standing_notes: Vec<String>,
@@ -359,6 +360,7 @@ impl Harness {
             config,
             max_declines: Some(DEFAULT_MAX_DECLINES),
             max_tool_calls: None,
+            final_report: None,
             question_gate: None,
             todo_enabled: false,
             standing_notes: Vec::new(),
@@ -508,6 +510,11 @@ impl Harness {
 
     pub fn config(&self) -> &HarnessConfig {
         &self.config
+    }
+
+    /// A repair must fit in the remaining budget of the original request.
+    pub fn limit_remaining_steps(&mut self, remaining: usize) {
+        self.config.max_steps = self.config.max_steps.min(remaining);
     }
 
     /// Valid skills loaded into this harness.
@@ -1192,6 +1199,62 @@ impl Harness {
         on_event: &mut dyn FnMut(&HarnessEvent),
         steer: &mut dyn FnMut(&mut Session) -> Result<bool, HarnessError>,
     ) -> Result<TurnResult, HarnessError> {
+        self.run_prepared_message(model, session, message, approval, cancel, on_event, steer, None)
+    }
+
+    /// Ask for a short decision before a turn. No tools, session history or
+    /// streamed text. Account for the reply just like any other model request.
+    /// The caller passes the step spent here to `run_prepared_message`.
+    pub fn short_decision(
+        &self,
+        model: &dyn Model,
+        messages: &[Message],
+        cancel: &AtomicBool,
+    ) -> Result<ModelReply, HarnessError> {
+        self.tool_free_reply(model, messages, cancel, 512)
+    }
+
+    /// One independent request, accounted like a normal step. It cannot run
+    /// tools or read the current session.
+    pub fn tool_free_reply(
+        &self,
+        model: &dyn Model,
+        messages: &[Message],
+        cancel: &AtomicBool,
+        limit: u32,
+    ) -> Result<ModelReply, HarnessError> {
+        let reply = crate::model::with_short_reply(limit, || {
+            model.complete_stream(messages, &[], cancel, &mut |_| {}, &mut |_| {})
+        });
+        let price = crate::model::take_reported_cost();
+        let reply = reply?;
+        if reply.finish_reason == FinishReason::Cancelled {
+            return Ok(reply);
+        }
+        if let Some(observe) = &self.config.usage_observer {
+            crate::model::with_reported_cost(price, || observe(reply.usage.as_ref(), None));
+        }
+        if reply.finish_reason == FinishReason::ContentFilter {
+            return Err(HarnessError::Model(STOPPED_BY_SERVICE.into()));
+        }
+        Ok(reply)
+    }
+
+    /// Include evidence gathered before this turn and count those requests toward
+    /// its step limit. The note precedes the user's request in the model view only.
+    /// It never becomes a system instruction or part of the saved conversation.
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_prepared_message<'a>(
+        &self,
+        model: &dyn Model,
+        session: &mut Session,
+        message: Message,
+        approval: &mut ApprovalGate,
+        cancel: impl Into<CancelRef<'a>>,
+        on_event: &mut dyn FnMut(&HarnessEvent),
+        steer: &mut dyn FnMut(&mut Session) -> Result<bool, HarnessError>,
+        preparation: Option<(&str, usize)>,
+    ) -> Result<TurnResult, HarnessError> {
         let cancel: CancelRef<'a> = cancel.into();
         self.forget_place();
         self.begin_pictures(session, &message);
@@ -1245,13 +1308,19 @@ impl Harness {
                 kept
             }
         };
+        let mut steps = 0usize;
+        if let Some((note, used)) = preparation {
+            if !note.is_empty() {
+                session.add_note(note.to_owned());
+            }
+            steps = used;
+        }
         session.append_message(message)?;
         // What Eva does after a check that failed belongs to the same job, so /undo takes it back too.
         let job = |session: &Session| self.kept.as_ref().map_or_else(|| session.job(), |(_, turn)| *turn);
         let mut turn = job(session);
         let mut after_tools = false;
 
-        let mut steps = 0usize;
         let mut last_answer = String::new();
         let mut last_reasoning: Option<String> = None;
         let mut last_usage: Option<Usage> = None;
@@ -1367,6 +1436,7 @@ impl Harness {
                 session.add_note("Recent reads returned the same material. Use the evidence you have to answer now. Only read again if a different passage or source could resolve a specific gap.".to_string());
             }
             let mut specs = self.active_tool_specs(session);
+            specs.retain(|spec| repeats.pause_reason(&spec.name).is_none());
             let mut view = self.make_room(
                 model,
                 session,
@@ -1550,14 +1620,21 @@ impl Harness {
                     };
 
                     let stopped = cancel.is_stopped();
+                    // A long spell of thinking after reading files may have left no room for
+                    // the edit. Keep the tools for the last retry, within the same step limit.
+                    let can_edit = ran_any_tool
+                        && self.config.tuning.core
+                        && specs.iter().any(|spec| matches!(spec.name.as_str(), "edit_file" | "write_file"));
+                    let extra = keep_going.after_blank(initial_cause, can_edit);
                     // Without the switch, a reply that is blank after a retry with less room, or that
                     // never began, is not asked for again.
                     let should_ask_again = !stopped
+                        && keep_going.can_ask_without_tools()
                         && (self.config.tuning.keep_going
                             || (!retried_for_length && initial_cause != EmptyAnswerReason::EmptyStream));
 
                     if !stopped && steps < self.config.max_steps {
-                        if let Some(extra) = keep_going.after_blank(initial_cause) {
+                        if let Some(extra) = extra {
                             without_extra = Some(Ending {
                                 answer: String::new(),
                                 reasoning: last_reasoning.clone(),
@@ -2017,6 +2094,12 @@ impl Harness {
                     },
                 )?;
 
+                // Also handle actions batched in one provider response, and stale tool lists.
+                if let Some(reason) = repeats.pause_reason(&call.name) {
+                    teaching_refusals += 1;
+                    answer_without_running(session, on_event, call, reason.to_string(), reason.to_string())?;
+                    continue;
+                }
                 let exact_key = exact_call_key(&call.name, &parsed_args);
 
                 let answer_chars = teaching_result_token_budget(window_tokens) * 4;
@@ -2217,9 +2300,18 @@ impl Harness {
                     run_args
                 };
                 let files_before = files_seen::Before::look(&mut sums, session, &self.workspace, &call.name, &parsed_args);
-                let mut output = self
-                    .read_kept_output(session, &call.name, &exec_args, &ctx)
-                    .unwrap_or_else(|| tool.run(exec_args, &ctx));
+                let (mut output, extra_steps) = match self.read_kept_output(session, &call.name, &exec_args, &ctx) {
+                    Some(output) => (output, 0),
+                    None => tool.run_with_budget(exec_args, &ctx, self.config.max_steps.saturating_sub(steps)),
+                };
+                steps = steps.saturating_add(extra_steps);
+                repeats.note_delivery(&call.name, output.is_error);
+                if output.is_error && call.name == "send_file" {
+                    output.content.push(' ');
+                    output.content.push_str(repeats.pause_reason(&call.name).unwrap_or(
+                        "Do not guess other paths or launch a job to find this file. For job output, use check_runs and its exact run_id and relative filename."
+                    ));
+                }
                 let code = output.summary.strip_prefix("exit ").and_then(|code| code.parse().ok()).filter(|_| output.is_error);
                 if let Some(hook) = &self.config.secret_hook {
                     output.content = hook.scrub_output(&output.content);

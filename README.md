@@ -145,6 +145,7 @@ In iTerm2, Kitty, WezTerm or Ghostty you can start with `EVA_INLINE_IMAGES=1 eva
 | --- | --- |
 | `/new` | A new conversation. The old one stays |
 | `/resume` | Go on with an earlier conversation |
+| `/scrollback` | Print this chat’s messages in the terminal |
 | `/rename` | Give this conversation another name |
 | `/fork` | Go on in a copy. This one stays as it is |
 | `/rewind` | Go back to an earlier message of yours |
@@ -237,7 +238,7 @@ On 56 public tasks that nobody of us had looked at, two tries each, with the sam
 
 ## What the install script does
 
-It compares the SHA-256 checksum of the download, needs no administrator and starts no service. On Windows it adds its folder to your own PATH; on macOS and Linux it says when `~/.local/bin` is not in it. It stops when it finds another program named `eva`. `EVA_VERSION=0.29.0` before `sh` takes that version and not the newest. You can read [install.sh](install.sh) and [install.ps1](install.ps1) first, or take the archive from the [releases](https://github.com/jamesarslan/eva-agent-cli/releases) yourself. The programs are not signed yet: when you download one in a browser, Windows and macOS warn you.
+It compares the SHA-256 checksum of the download, needs no administrator and starts no service. On Windows it adds its folder to your own PATH; on macOS and Linux it says when `~/.local/bin` is not in it. It stops when it finds another program named `eva`. `EVA_VERSION=0.32.0` before `sh` takes that version and not the newest. You can read [install.sh](install.sh) and [install.ps1](install.ps1) first, or take the archive from the [releases](https://github.com/jamesarslan/eva-agent-cli/releases) yourself. The programs are not signed yet: when you download one in a browser, Windows and macOS warn you.
 
 The program is one file. See the [latest release](https://github.com/jamesarslan/eva-agent-cli/releases/latest) for the download size on each system.
 

@@ -43,14 +43,39 @@ fn yes() -> bool {
 
 /// Empty when there is none or Eva's data cannot be read now. No key is opened.
 pub(crate) fn saved(data: &Path) -> Vec<ConfiguredLane> {
-    let read = |name: &str| setting(&data.join("eva.db"), name).ok().flatten().unwrap_or_default();
-    let accounts: Vec<Account> = serde_json::from_str(&read("model_router.providers")).unwrap_or_default();
-    let more: Vec<Model> = serde_json::from_str(&read("model_router.models")).unwrap_or_default();
+    saved_and_ids(data).0
+}
+
+/// Presets must not use a file lane which mirrors a saved account or
+/// which the owner switched off in the running Eva.
+pub(crate) fn saved_and_ids(data: &Path) -> (Vec<ConfiguredLane>, Option<std::collections::BTreeSet<String>>) {
+    #[derive(Deserialize)]
+    struct SavedId { id: String }
+    let file = data.join("eva.db");
+    if matches!(file.try_exists(), Ok(false)) {
+        return (Vec::new(), Some(Default::default()));
+    }
+    let read = |name| setting(&file, name).ok().map(|value| value.unwrap_or_else(|| "[]".into()));
+    let providers = read("model_router.providers").unwrap_or_default();
+    let models = read("model_router.models").unwrap_or_default();
+    // A missing database is normal for a standalone terminal. An unreadable
+    // registry cannot prove that a preset is free of conflicting accounts.
+    let ids = [&providers, &models].into_iter()
+        .map(|text| serde_json::from_str::<Vec<SavedId>>(text).ok())
+        .collect::<Option<Vec<_>>>()
+        .and_then(|rows| {
+            let order = setting(&file, "models.order").ok()?
+                .map(|raw| serde_json::from_str::<crate::google_signin::DbModelChoices>(&raw))
+                .transpose().ok()?.unwrap_or_default();
+            Some(rows.into_iter().flatten().map(|record| record.id).chain(order.off).collect())
+        });
+    let accounts: Vec<Account> = serde_json::from_str(&providers).unwrap_or_default();
+    let more: Vec<Model> = serde_json::from_str(&models).unwrap_or_default();
     let more = more.into_iter().filter_map(|model| {
         let account = accounts.iter().find(|account| account.id == model.account_id)?.clone();
         Some(Account { id: model.id, label: model.label, model: model.model, reasoning_effort: model.reasoning_effort, ..account })
     });
-    accounts.iter().cloned().chain(more).filter_map(lane).collect()
+    (accounts.iter().cloned().chain(more).filter_map(lane).collect(), ids)
 }
 
 /// The ChatGPT accounts that Eva keeps apart from the usual one, each in a folder of its own: their

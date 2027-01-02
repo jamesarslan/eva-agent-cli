@@ -319,8 +319,22 @@ impl FolderSide {
         self.reach();
     }
 
+    /// Drop the launcher's derived flags when switching to a pinned model.
+    fn leave_preset(&mut self) {
+        if self.args.folder_preset.take().is_some() {
+            self.args.preset = None;
+            self.args.lane = None;
+            self.args.model = None;
+            // Do not reuse a connection with the previous worker, even for the same lane.
+            self.tries += 1;
+            self.reaching = false;
+            self.connection = None;
+        }
+    }
+
     /// Remember the choice for new chats here, and save it in the open chat's record right away.
     pub(super) fn keep_choice(&mut self, chosen: &Chosen) {
+        self.leave_preset();
         if self.saved_binding_error().is_some() {
             return;
         }
@@ -765,6 +779,7 @@ impl FolderSide {
 
     /// Go on with a chat that is open now, and with the model that answered in it.
     fn go_on<K: Keys, W: Write>(&mut self, screen: &mut Screen<K, W>, chat: (Session, Held)) -> io::Result<()> {
+        self.leave_preset();
         let of_chat = Chosen::of_chat(&chat.0).map(|chosen| models::named(chosen, &self.data));
         let asked_args = Chosen::of_args(&self.args);
         let chosen_first = std::mem::take(&mut self.chosen_first);
@@ -805,13 +820,13 @@ impl FolderSide {
         self.show(screen);
         self.close_head(screen)?;
         let session = &chat.0;
-        let count = session.messages().iter().filter(|message| message.begins_job() || matches!(message, Said::Assistant { .. })).count();
+        let count = commands::transcript(session).count();
         if let Some(glance) = eva_harness::glance(session.path()) {
             let ago = Some(since(glance.used_ms / 1000)).filter(|ago| !ago.is_empty()).map(|ago| format!(" · {ago}")).unwrap_or_default();
             let title = eva_tui::clip(&list::title(&glance), screen.columns().saturating_sub(40).max(16));
             screen.say(&format!("   {title}{ago}, {count} message{}\n", if count == 1 { "" } else { "s" }), Paint::dim)?;
         }
-        show_last(screen, session)?;
+        show_recent(screen, session, count)?;
         if let Some(why) = cut_off(session) {
             screen.say(&format!("{why}\n"), Paint::warn)?;
         }
@@ -832,7 +847,10 @@ impl FolderSide {
         // What was typed for this start counts more than what the chat had.
         // A different explicit `--workspace` resets to the folder's usual mode and never inherits
         // permissions saved for the original folder.
-        if self.args.ask.is_none() && self.args.allow.is_none() {
+        if self.args.ask.is_some() {
+            // A /permissions choice in the previous chat belongs to that chat alone.
+            self.asking.start_with(self.args.ask);
+        } else if self.args.allow.is_none() {
             if self.saved.current().is_some_and(|session| crate::harness_cmd::session_matches_folder(session, &self.root)) {
                 self.asking.come_back(&file);
             } else {
@@ -1282,7 +1300,7 @@ impl FolderSide {
         if let Some(notice) = directive_notice(
             &directives,
             connection.deepest_level(),
-            eva_helpers::MAX_WORKERS,
+            if self.args.no_workers { 0 } else { eva_helpers::MAX_WORKERS },
             screen.motion(),
             screen.paint().depth(),
         ) {
@@ -1339,21 +1357,24 @@ impl FolderSide {
                     window.apply(harness, session);
                     connection.counted_by(meter, &window);
                     behind::refresh_search(harness, args, settings, asking, &crate::base::resolve_eva_home());
-                    let turn_helpers = helpers::for_folder_turn(
-                        helper_plugins,
-                        connection,
-                        window.window().tokens,
-                        args,
-                        settings,
-                        asking,
-                        one_question,
-                        helpers,
-                        meter,
-                        &send,
-                    );
-                    harness.register_tool(Box::new(turn_helpers));
+                    if !args.no_workers {
+                        let turn_helpers = helpers::for_folder_turn(
+                            directives.workers || !connection.preset_active,
+                            helper_plugins,
+                            connection,
+                            window.window().tokens,
+                            args,
+                            settings,
+                            asking,
+                            one_question,
+                            helpers,
+                            meter,
+                            &send,
+                        );
+                        harness.register_tool(Box::new(turn_helpers));
+                    }
                     let prev_note = harness.standing_note().map(str::to_string);
-                    let extra = directives.folder_instruction();
+                    let extra = helpers::instruction(&directives, args.no_workers, connection.preset_active);
                     if !extra.is_empty() {
                         let combined = match &prev_note {
                             Some(base) if !base.is_empty() => format!("{base}\n\n{extra}"),
@@ -1413,7 +1434,9 @@ impl FolderSide {
                     }
                     harness.set_standing_note(prev_note);
                     // Drop the per-turn TaskTool (stopping any stragglers) and keep `task` registered.
-                    harness.register_tool(Box::new(helpers::idle_task_tool(args, settings.clone(), Arc::clone(asking))));
+                    if !args.no_workers {
+                        harness.register_tool(Box::new(helpers::idle_task_tool(args, settings.clone(), Arc::clone(asking))));
+                    }
                     res
                 }));
                 let too_long = matches!(&result, Ok(Err(error)) if eva_harness::is_context_too_long(error));
@@ -2012,20 +2035,38 @@ fn offer<K: Keys, W: Write>(screen: &mut Screen<K, W>, models: &[(String, String
     screen.say("/login signs in to a plan or a service.\n", Paint::dim)
 }
 
-/// The last question and answer of a chat that is opened again.
-fn show_last<K: Keys, W: Write>(screen: &mut Screen<K, W>, session: &Session) -> io::Result<()> {
+/// Restore about two screens of recent exchanges to the terminal's own history. Keep
+/// the newest exchange even if it is longer, and only that one for a screen reader.
+fn show_recent<K: Keys, W: Write>(screen: &mut Screen<K, W>, session: &Session, count: usize) -> io::Result<()> {
+    let columns = screen.columns();
+    let rows = |s: &str| 1 + s.split('\n').map(|line| eva_tui::width(line).div_ceil(columns).max(1)).sum::<usize>();
+    let mut room = if screen.motion() == Motion::Words { 0 } else { screen.size().1.min(100) * 2 };
     let mut lines = Vec::new();
-    for message in session.messages().iter().rev() {
-        match message {
-            Said::User { content, .. } if message.begins_job() => {
-                lines.push((true, content.to_string()));
-                break;
-            }
-            Said::Assistant { content, .. } if !content.trim().is_empty() && lines.is_empty() => lines.push((false, content.to_string())),
-            _ => {}
+    let mut answer = None;
+    for (mine, text) in commands::transcript(session).rev() {
+        if !mine {
+            // Only the last reply to each question. /scrollback includes intermediate replies.
+            answer.get_or_insert(text);
+            continue;
+        }
+        let needed = rows(text) + answer.map_or(0, rows);
+        if !lines.is_empty() && needed > room {
+            break;
+        }
+        lines.extend(answer.take().map(|reply| (false, reply)));
+        lines.push((true, text));
+        room = room.saturating_sub(needed);
+        if room == 0 {
+            break;
         }
     }
-    show_lines(screen, lines.into_iter().rev())
+    if lines.is_empty() {
+        lines.extend(answer.map(|reply| (false, reply)));
+    }
+    if lines.len() < count {
+        screen.say("Type /scrollback to see all saved messages.\n", Paint::dim)?;
+    }
+    show_lines(screen, lines.into_iter().rev().map(|(mine, text)| (mine, text.to_owned())))
 }
 
 impl<K: Keys, W: Write> Side<K, W> for FolderSide {
